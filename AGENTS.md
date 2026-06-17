@@ -30,7 +30,7 @@ python -m venv .venv
 默认桥接目录：
 
 ```text
-%PUBLIC%\Documents\PlasticityZBrushBridge
+%PUBLIC%\Documents\ZBrushPlasticityBridge
 ```
 
 约定文件：
@@ -52,3 +52,6 @@ blender goz 插件
 D:\ArtPresets\Blender\BlenderConfig\scripts\addons\BlenderZbrushBridge
 plasticity blender bridge 插件
 D:\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-main
+
+Zbrush 安装路径
+C:\Program Files\Pixologic\ZBrush 2022

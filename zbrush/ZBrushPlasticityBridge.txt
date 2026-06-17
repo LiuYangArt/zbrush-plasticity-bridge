@@ -1,14 +1,14 @@
-// PlasticityZBrushBridge.txt
+// ZBrushPlasticityBridge.txt
 // ZBrush 2022 compatible ZScript scaffold.
-// Install to: ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt
+// Install to: ZBrush 2022\ZStartup\ZPlugs64\ZBrushPlasticityBridge.txt
 
 [IConfig,2022]
 [IShowActions,0]
 
-[VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
-[VarDef,importObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\plasticity_to_zbrush.obj"]
-[VarDef,exportObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\zbrush_to_plasticity.obj"]
-[VarDef,bridgeExe,"F:\\CodeProjects\\plasticity-zbrush-bridge\\.venv\\Scripts\\plasticity-zbrush-bridge.exe"]
+[VarDef,bridgeDir,"C:\Users\Public\Documents\ZBrushPlasticityBridge"]
+[VarDef,importObj,"C:\Users\Public\Documents\ZBrushPlasticityBridge\plasticity_to_zbrush.obj"]
+[VarDef,exportObj,"C:\Users\Public\Documents\ZBrushPlasticityBridge\zbrush_to_plasticity.obj"]
+[VarDef,bridgeExe,"F:\\CodeProjects\\zbrush-plasticity-bridge\\.venv\\Scripts\\zbrush-plasticity-bridge.exe"]
 [VarDef,quality,2]
 [VarDef,useNgon,0]
 

@@ -257,7 +257,7 @@ except Exception as error:
 3. 完善 `REFACET_SOME_1` 请求与响应解析。
 4. 完善 `PUT_SOME_1` response 解码，返回真实 stable id / version id。
 5. 给 `cli.py` 增加结构化日志和 exit code。
-6. 修正并实机验证 `zbrush/PlasticityZBrushBridge.txt` 的 `ShellExecute` 写法。
+6. 修正并实机验证 `zbrush/ZBrushPlasticityBridge.txt` 的 `ShellExecute` 写法。
 7. 如 ZBrush 无法等待 CLI 完成，则改为两步按钮：`Fetch From Plasticity` 和 `Import Fetched OBJ`。
 8. 增加最小单元测试：OBJ parse/write、PUT message pack、metadata read/write。
 9. 写 `docs/manual-test.md`：ZBrush 2022 手工验证步骤。
@@ -275,7 +275,7 @@ cd F:\CodeProjects\zbrush-plasticity-bridge
 功能验收：
 
 1. Plasticity 开启 WebSocket server。
-2. ZBrush 2022 加载 `PlasticityZBrushBridge.txt` 无报错。
+2. ZBrush 2022 加载 `ZBrushPlasticityBridge.txt` 无报错。
 3. 点击 `Import From Plasticity` 后，ZBrush 出现导入 mesh。
 4. 点击 `Send To Plasticity` 后，Plasticity 出现来自 ZBrush 的 mesh。
 5. 第二次发送同一个 Tool，优先更新已有 object，而不是新建重复对象。
