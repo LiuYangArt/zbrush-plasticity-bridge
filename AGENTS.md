@@ -30,7 +30,7 @@ python -m venv .venv
 默认桥接目录：
 
 ```text
-%PUBLIC%\Documents\ZBrushPlasticityBridge
+%PUBLIC%\Documents\PlasticityZBrushBridge
 ```
 
 约定文件：
@@ -46,11 +46,19 @@ python -m venv .venv
 - 优先保留 agent 可读日志和 artifacts 路径。
 - 修改协议前先参考 Plasticity Blender 插件里的 `client.py`。
 - ZScript 必须兼容 ZBrush 2022，避免使用新版本未知命令。
+- 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
+- UI 重叠/布局问题记录在 `docs/postmortem-zplugin-ui-layout.md`。
+- 官方文档： https://help.maxon.net/zbr/en-us/Content/html/user-guide/customizing-zbrush/zscripting/command-reference/command-reference.html
 
 ## 参考项目
+plasticity blender bridge
+D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-main
+
+D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-gamedev
+
+https://github.com/User129863/plasticity-blender-addon-gamedev
+
 blender goz 插件
-D:\ArtPresets\Blender\BlenderConfig\scripts\addons\BlenderZbrushBridge
-plasticity blender bridge 插件
 D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\extensions\user_default\gob
 
 Zbrush 安装路径

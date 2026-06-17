@@ -141,7 +141,7 @@ IPress Tool:Import
 
 Python 流程：
 
-1. 连接 `ws://127.0.0.1:8989`，server 可用 CLI 参数覆盖。
+1. 连接 `ws://localhost:8980`，server 可用 CLI 参数覆盖。
 2. 发送 handshake，记录 supported messages。
 3. 发送 `LIST_VISIBLE_1`，无可见对象时可回退 `LIST_ALL_1`，但必须记录日志。
 4. 解析返回 transaction，收集可 refacet 的 mesh object id。

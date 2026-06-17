@@ -18,7 +18,7 @@ class ProtocolTests(unittest.TestCase):
     def test_put_some_message_contains_mesh_counts(self):
         ws = FakeWs()
         mesh = MeshData("tool", [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2], [3])
-        asyncio.run(PlasticityClient("127.0.0.1:8989")._put_some(ws, mesh, "ZBrush", 123))
+        asyncio.run(PlasticityClient("localhost:8980")._put_some(ws, mesh, "ZBrush", 123))
         message_type, message_id = struct.unpack_from("<II", ws.sent, 0)
         self.assertEqual(message_type, MessageType.PUT_SOME_1.value)
         self.assertEqual(message_id, 1)

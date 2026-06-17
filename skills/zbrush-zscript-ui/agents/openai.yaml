@@ -1,0 +1,4 @@
+interface:
+  display_name: "ZBrush ZScript UI"
+  short_description: "ZBrush 2022 ZPlugin UI layout workflow"
+  default_prompt: "Use $zbrush-zscript-ui before changing ZBrush ZScript or ZPlugin UI layout."

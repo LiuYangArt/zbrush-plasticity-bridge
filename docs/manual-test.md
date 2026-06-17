@@ -2,18 +2,18 @@
 
 ## 准备
 
-1. 安装：`\.venv\Scripts\python -m pip install -e .`
-2. 确认 Plasticity WebSocket server 已开启：`127.0.0.1:8989`
-3. 把 `zbrush/ZBrushPlasticityBridge.txt` 复制到：`C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\`
-4. 重启 ZBrush 2022。
+1. 安装：`.\.venv\Scripts\python -m pip install -e .`
+2. 安装 ZPlugin：`.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin`
+3. 确认 Plasticity WebSocket server 已开启：`localhost:8980`
+4. ZBrush reload：`C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
 
 ## Import From Plasticity
 
 1. 在 Plasticity 打开一个可见模型。
 2. ZBrush 打开 `Zplugin > Plasticity Bridge`。
-3. 点击 `Fetch From Plasticity`。
+3. 点击 `Import From Plasticity`。
 4. 确认生成：`C:\Users\Public\Documents\PlasticityZBrushBridge\plasticity_to_zbrush.obj`
-5. 点击 `Import Fetched OBJ`，确认 mesh 出现在 ZBrush。
+5. 确认 mesh 出现在 ZBrush，且 UI 控件没有重叠。
 
 ## Send To Plasticity
 
@@ -28,3 +28,4 @@
 - metadata：`C:\Users\Public\Documents\PlasticityZBrushBridge\bridge_metadata.json`
 - 导入 OBJ：`plasticity_to_zbrush.obj`
 - 导出 OBJ：`zbrush_to_plasticity.obj`
+- UI 规范：`docs/zscript-ui-guidelines.md`

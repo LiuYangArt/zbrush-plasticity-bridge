@@ -1,3 +1,5 @@
+> **Deprecated**: 本文档已废弃。GoZ 只保留为 experimental/fallback。当前主方案见 `docs/zplugin-implementation-spec.md`。
+
 # GoB-Based GoZ Implementation Spec
 
 本文档替代 `docs/agent-implementation-spec.md`。旧方案依赖 ZScript 插件按钮，实测在 ZBrush 2022 中不可可靠加载；新方案参考可用插件：
