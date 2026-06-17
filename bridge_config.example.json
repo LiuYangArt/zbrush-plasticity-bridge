@@ -1,0 +1,12 @@
+{
+  "plasticity_server": "127.0.0.1:8989",
+  "bridge_dir": "C:/Users/Public/Documents/PlasticityZBrushBridge",
+  "default_refacet": {
+    "curve_chord_tolerance": 0.01,
+    "curve_chord_angle": 0.35,
+    "surface_plane_tolerance": 0.01,
+    "surface_plane_angle": 0.35,
+    "max_sides": 3,
+    "shape": "CUT"
+  }
+}

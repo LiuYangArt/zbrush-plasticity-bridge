@@ -1,0 +1,45 @@
+// PlasticityZBrushBridge.txt
+// ZBrush 2022 compatible ZScript scaffold.
+// Install to: ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt
+
+[IConfig,2022]
+[IShowActions,0]
+
+[VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
+[VarDef,importObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\plasticity_to_zbrush.obj"]
+[VarDef,exportObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\zbrush_to_plasticity.obj"]
+[VarDef,bridgeExe,"F:\\CodeProjects\\plasticity-zbrush-bridge\\.venv\\Scripts\\plasticity-zbrush-bridge.exe"]
+[VarDef,quality,2]
+[VarDef,useNgon,0]
+
+[ISubPalette,"Zplugin:Plasticity Bridge"]
+
+[ISlider,"Zplugin:Plasticity Bridge:Mesh Quality",quality,1,1,3,"1 Low, 2 Medium, 3 High"]
+[ISwitch,"Zplugin:Plasticity Bridge:Ngon Facets",useNgon,"Use ngon facets where possible instead of triangles"]
+
+[IButton,"Zplugin:Plasticity Bridge:Import From Plasticity","Fetch mesh from Plasticity and import OBJ into ZBrush",
+    [VarSet,q,"medium"]
+    [If,quality <= 1,[VarSet,q,"low"]]
+    [If,quality >= 3,[VarSet,q,"high"]]
+    [VarSet,facet,"tri"]
+    [If,useNgon == 1,[VarSet,facet,"ngon"]]
+    [ShellExecute,bridgeExe + " import-from-plasticity --quality " + q + " --tri-or-ngon " + facet]
+    [If,[FileExists,importObj] == 1,
+        [FileNameSetNext,importObj]
+        [IPress,Tool:Import]
+        [Note,"Imported Plasticity mesh.",,2]
+    ,
+        [Note,"Import OBJ not found. Check bridge.log.",,3]
+    ]
+]
+
+[IButton,"Zplugin:Plasticity Bridge:Send To Plasticity","Export current ZBrush Tool OBJ and send it to Plasticity",
+    [If,[IGet,Transform:Edit] == 1,
+        [FileNameSetNext,exportObj]
+        [IPress,Tool:Export]
+        [ShellExecute,bridgeExe + " send-to-plasticity"]
+        [Note,"Sent current Tool to Plasticity.",,2]
+    ,
+        [Note,"No editable Tool. Enter Edit mode first.",,3]
+    ]
+]
