@@ -267,7 +267,7 @@ except Exception as error:
 最小验收：
 
 ```powershell
-cd F:/CodeProjects/plasticity-zbrush-bridge
+cd F:\CodeProjects\zbrush-plasticity-bridge
 .\.venv\Scripts\python -m compileall -q src
 .\.venv\Scripts\python -m plasticity_zbrush_bridge --help
 ```
