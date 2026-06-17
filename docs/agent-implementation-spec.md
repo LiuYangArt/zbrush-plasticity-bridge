@@ -1,4 +1,7 @@
-# Plasticity ZBrush Bridge Implementation Spec
+> [!WARNING]
+> Deprecated: 本文档描述的是旧 ZScript/Zplugin 方案，已实测不适合作为当前项目主路线。
+> 新方案见 `docs/goz-implementation-spec.md`，按 GoB 的 GoZ 机制实现。
+#  ZBrush Plasticity Bridge Implementation Spec
 
 本文档给后续 coding agent 使用，目标是完成 `F:/CodeProjects/zbrush-plasticity-bridge` 中的 ZBrush 2022 插件与 Python bridge。
 
@@ -44,8 +47,7 @@ D:/ArtPresets/Blender/BlenderConfig/scripts/addons/plasticity-blender-addon-main
 ZBrush OBJ bridge 参考：
 
 ```text
-D:/ArtPresets/Blender/BlenderConfig/scripts/addons/BlenderZbrushBridge/BlenderBridge.txt
-D:/ArtPresets/Blender/BlenderConfig/scripts/addons/BlenderZbrushBridge/import_export_bridge.py
+D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\extensions\user_default\gob
 ```
 
 官方 ZScript 2022 参考：

@@ -51,7 +51,7 @@ python -m venv .venv
 blender goz 插件
 D:\ArtPresets\Blender\BlenderConfig\scripts\addons\BlenderZbrushBridge
 plasticity blender bridge 插件
-D:\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-main
+D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\extensions\user_default\gob
 
 Zbrush 安装路径
 C:\Program Files\Pixologic\ZBrush 2022
