@@ -1,6 +1,6 @@
 # Plasticity ZBrush Bridge Implementation Spec
 
-本文档给后续 coding agent 使用，目标是完成 `F:/CodeProjects/zbrush-plasticy-bridge` 中的 ZBrush 2022 插件与 Python bridge。
+本文档给后续 coding agent 使用，目标是完成 `F:/CodeProjects/zbrush-plasticity-bridge` 中的 ZBrush 2022 插件与 Python bridge。
 
 ## 1. 目标
 
@@ -14,7 +14,7 @@
 ## 2. 当前项目位置
 
 ```text
-F:/CodeProjects/plasticity-zbrush-bridge
+F:\CodeProjects\zbrush-plasticity-bridge\
 ```
 
 关键文件：
@@ -86,11 +86,7 @@ ZScript 只做三件事：
 
 ## 5. Bridge artifacts 约定
 
-默认目录：
 
-```text
-C:/Users/Public/Documents/PlasticityZBrushBridge
-```
 
 固定文件：
 
