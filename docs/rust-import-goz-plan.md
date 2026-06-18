@@ -12,17 +12,18 @@ The target product behavior remains one-shot transfer:
 
 ## Current State
 
-`Import From Plasticity` currently launches a Python helper through `[ShellExecute]`:
+`Import From Plasticity` now uses Rust DLL + `[FileExecute]`:
 
-1. Python connects to Plasticity.
-2. Python lists visible objects.
-3. Python refacets only the first mesh object.
-4. Python writes one `.GoZ`, one `.ztn`, and one-line `GoZ_ObjectList.txt`.
-5. ZScript imports the written GoZ file as a Tool/SubTool.
+1. Rust connects to Plasticity.
+2. Rust lists visible mesh objects.
+3. Rust refacets all visible mesh objects.
+4. Rust writes one `.GoZ` / `.ztn` pair per object and a multi-line `GoZ_ObjectList.txt`.
+5. ZScript imports every listed GoZ file as SubTools.
+6. ZScript keeps imported SubTools in the `Plasticity` SubTool folder.
 
-This works, but `[ShellExecute]` adds about five seconds of fixed delay in ZBrush 2022.
+This removes the old Python `[ShellExecute]` import delay and supports multi-object import.
 
-`Send To Plasticity` already uses Rust DLL + `[FileExecute]`, which avoids that delay.
+`Send To Plasticity` also uses Rust DLL + `[FileExecute]`.
 
 ## UI Direction
 
@@ -100,20 +101,16 @@ The object list contains one base path per line.
 
 ## Folder / Incremental Update Scope
 
-SubTool folder creation has now been validated in ZBrush 2022 as a separate step.
+SubTool folder handling is now integrated into the import path.
 
 Validated behavior:
 
-- ZScript still calls the official `Tool:SubTool:New Folder` button.
+- ZScript still calls the official `Tool:SubTool:New Folder` button when no `Plasticity` folder is reachable.
 - That button always opens ZBrush's folder title dialog; no direct ZScript folder-name parameter has been found.
-- The Rust DLL export `pzb_prepare_text_dialog` works around the dialog by preparing the title, waiting for the ZBrush-owned popup, filling `Plasticity`, and confirming it.
-- Manual validation: clicking `Create Plasticity Folder` creates a SubTool folder named `Plasticity` without user input.
-
-Current scope remains conservative:
-
-1. keep the folder creation path as a temporary explicit test button
-2. next validate whether newly imported GoZ SubTools land inside the current/new folder
-3. only then fold folder creation into `PZBImportGoZ`
+- The Rust DLL export `pzb_prepare_text_dialog` prepares the title, waits for the ZBrush-owned popup, fills `Plasticity`, and confirms it.
+- After each GoZ import, ZScript moves the active imported SubTool into the `Plasticity` folder if needed.
+- If the pre-import active SubTool was not already in `Plasticity`, ZScript moves it back out after import.
+- Manual validation: multi-object import succeeded with imported SubTools grouped under `Plasticity`.
 
 True incremental update is still later. It needs per-object metadata and a reliable way to map Plasticity stable ids to existing ZBrush SubTools.
 
@@ -146,4 +143,5 @@ Manual checks:
 2. click `Import From Plasticity`
 3. confirm `results/import_from_plasticity_native.json`
 4. confirm multi-line `%PUBLIC%/Pixologic/GoZBrush/GoZ_ObjectList.txt` when Plasticity has multiple visible mesh objects
-5. confirm ZBrush imports them as SubTools
+5. confirm ZBrush imports them as SubTools under the `Plasticity` folder
+6. confirm the original active non-Plasticity SubTool is moved back out of the folder

@@ -23,3 +23,21 @@ Manual ZBrush 2022 test: `Create Plasticity Folder` creates a `Plasticity` SubTo
 ## Next check
 
 Validate whether GoZ imports after folder creation are inserted into that folder. If yes, move this routine into `PZBImportGoZ`; if not, find the minimal ZScript command sequence for moving imported SubTools into the folder.
+
+## 2026-06-18 Import abort after first object
+
+### Symptom
+
+After the first Plasticity object is imported, ZBrush stops with `Ambiguous input` at `pzbMoveFound`, so only one object appears.
+
+### Root cause
+
+`PZBMoveActiveIntoPlasticity` reused `pzbMoveFound` as both routine output and caller-side state. ZScript 2022 can parse that unqualified routine variable ambiguously inside nested `[If]` checks.
+
+### Fix
+
+Use a formal routine output `pzbMoveResult` and a separate caller variable `pzbMoveIntoResult`. This keeps the move result explicit across `[RoutineCall]` and avoids reading the ambiguous symbol directly.
+
+### Verification
+
+Run compile, unit tests, and reinstall the source plugin. Final confirmation still requires ZBrush reload and multi-object import retest.

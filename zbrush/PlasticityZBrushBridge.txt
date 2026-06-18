@@ -54,6 +54,71 @@
     ]
 ]
 
+[RoutineDef,PZBShowSubToolFolders,
+    [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
+        [If,[IGet,"Preferences:Interface:Show Subtools Folders"] == 0,
+            [IPress,"Preferences:Interface:Show Subtools Folders"]
+        ]
+    ]
+]
+
+[RoutineDef,PZBMoveActiveIntoPlasticity,
+    [VarSet,pzbMoveTargetID,[SubToolGetID]]
+    [VarSet,pzbMoveCount,[SubToolGetCount]]
+    [VarSet,pzbMoveStartFolder,[SubToolGetFolderName]]
+    [VarSet,pzbMoveResult,0]
+    [If,[StrFind,"Plasticity",pzbMoveStartFolder] > -1,
+        [VarSet,pzbMoveResult,1]
+    ,
+        [Loop,pzbMoveCount,
+            [IPress,"Tool:SubTool:MoveUp"]
+            [VarSet,pzbMoveNowFolder,[SubToolGetFolderName]]
+            [If,[StrFind,"Plasticity",pzbMoveNowFolder] > -1,
+                [VarSet,pzbMoveResult,1]
+                [LoopExit]
+            ]
+        ]
+        [If,[Val,pzbMoveResult] == 0,
+            [VarSet,pzbMoveIndex,[SubToolLocate,pzbMoveTargetID]]
+            [If,pzbMoveIndex > -1,
+                [SubToolSelect,pzbMoveIndex]
+            ]
+            [Loop,pzbMoveCount,
+                [IPress,"Tool:SubTool:MoveDown"]
+                [VarSet,pzbMoveNowFolder,[SubToolGetFolderName]]
+                [If,[StrFind,"Plasticity",pzbMoveNowFolder] > -1,
+                    [VarSet,pzbMoveResult,1]
+                    [LoopExit]
+                ]
+            ]
+        ]
+    ]
+,pzbMoveResult]
+
+[RoutineDef,PZBMoveActiveOutOfPlasticity,
+    [VarSet,pzbMoveOutCount,[SubToolGetCount]]
+    [VarSet,pzbMoveOutFolder,[SubToolGetFolderName]]
+    [If,[StrFind,"Plasticity",pzbMoveOutFolder] > -1,
+        [Loop,pzbMoveOutCount,
+            [IPress,"Tool:SubTool:MoveUp"]
+            [VarSet,pzbMoveOutFolder,[SubToolGetFolderName]]
+            [If,[StrFind,"Plasticity",pzbMoveOutFolder] == -1,
+                [LoopExit]
+            ]
+        ]
+    ]
+]
+
+[RoutineDef,PZBEnsureActiveInPlasticityFolder,
+    [RoutineCall,PZBShowSubToolFolders]
+    [VarSet,pzbMoveIntoResult,0]
+    [RoutineCall,PZBMoveActiveIntoPlasticity,pzbMoveIntoResult]
+    [If,[Val,pzbMoveIntoResult] == 0,
+        [VarSet,pzbFolderNameResult,[FileExecute,rustDllPath,"pzb_prepare_text_dialog","Plasticity",0]]
+        [IPress,"Tool:SubTool:New Folder"]
+    ]
+]
+
 [RoutineDef,PZBImportGoZ,
     [RoutineCall,PZBResolveGoZPaths]
     [VarSet,variablesFile,[StrMerge,GoZProjectsPath,"GoB_variables.zvr"]]
@@ -100,6 +165,7 @@
                     [CanvasClick,10,10,10,20]
                     [IPress,"Transform:Edit"]
                 ]
+                [RoutineCall,PZBEnsureActiveInPlasticityFolder]
             ,
                 [Note,[StrMerge,"Plasticity import failed: missing ",objectPath],,3]
                 [Exit]
@@ -125,12 +191,32 @@
     [VarSet,quality,"medium"]
     [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] <= 1,[VarSet,quality,"low"]]
     [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 3,[VarSet,quality,"high"]]
+    [VarSet,importOriginalID,-1]
+    [VarSet,importOriginalFolder,""]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,importOriginalID,[SubToolGetID]]
+        [VarSet,importOriginalFolder,[SubToolGetFolderName]]
+    ]
     [VarSet,importStart,[ZBrushInfo,2]]
     [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality],0]]
     [VarSet,importAfterCall,[ZBrushInfo,2]]
     [VarSet,importDelta,[Val,importAfterCall - importStart]]
     [If,importResult > 0,
         [RoutineCall,PZBImportGoZ]
+        [If,importOriginalID > -1,
+            [If,[StrFind,"Plasticity",importOriginalFolder] == -1,
+                [VarSet,importFinalID,[SubToolGetID]]
+                [VarSet,importOriginalIndex,[SubToolLocate,importOriginalID]]
+                [If,importOriginalIndex > -1,
+                    [SubToolSelect,importOriginalIndex]
+                    [RoutineCall,PZBMoveActiveOutOfPlasticity]
+                ]
+                [VarSet,importFinalIndex,[SubToolLocate,importFinalID]]
+                [If,importFinalIndex > -1,
+                    [SubToolSelect,importFinalIndex]
+                ]
+            ]
+        ]
         [Note,[StrMerge,"Imported ",importResult," Plasticity mesh(es) via Rust DLL delta=",importDelta,"s"],,2]
     ,
         [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
@@ -165,26 +251,6 @@
 ,0,260]
 [PD]
 
-[IButton,"ZPlugin:Plasticity Bridge:Create Plasticity Folder","Test auto-creating a ZBrush 2022 SubTool folder named Plasticity.",
-    [If,[IGet,"Transform:Edit"] == 1,
-        [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
-            [If,[IGet,"Preferences:Interface:Show Subtools Folders"] == 0,
-                [IPress,"Preferences:Interface:Show Subtools Folders"]
-            ]
-        ]
-        [VarSet,beforeFolderCount,[SubToolGetCount]]
-        [VarSet,folderNameResult,[FileExecute,rustDllPath,"pzb_prepare_text_dialog","Plasticity",0]]
-        [IPress,"Tool:SubTool:New Folder"]
-        [VarSet,afterFolderCount,[SubToolGetCount]]
-        [VarSet,folderIndex,[SubToolGetFolderIndex]]
-        [VarSet,folderName,[SubToolGetFolderName]]
-        [VarSet,folderStatus,[SubToolGetStatus]]
-        [Note,[StrMerge,"Create folder pressed. count ",beforeFolderCount," -> ",afterFolderCount," folderIndex=",folderIndex," folderName=",folderName," status=",folderStatus],,4]
-    ,
-        [Note,"No editable Tool. Import or select a Tool first.",,3]
-    ]
-,0,260]
-[PD]
 [IButton,"ZPlugin:Plasticity Bridge:Open Log","Open bridge.log",
     [ShellExecute,openLogCmd]
 ,0,260]
