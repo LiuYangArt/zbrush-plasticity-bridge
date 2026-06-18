@@ -1,0 +1,140 @@
+# Rust Import GoZ Plan
+
+## Goal
+
+Replace the slow Python/ShellExecute Plasticity import path with a synchronous Rust DLL call from ZBrush.
+
+The target product behavior remains one-shot transfer:
+
+- no live link
+- no persistent Connect state
+- each Import/Send operation opens its own Plasticity WebSocket connection
+
+## Current State
+
+`Import From Plasticity` currently launches a Python helper through `[ShellExecute]`:
+
+1. Python connects to Plasticity.
+2. Python lists visible objects.
+3. Python refacets only the first mesh object.
+4. Python writes one `.GoZ`, one `.ztn`, and one-line `GoZ_ObjectList.txt`.
+5. ZScript imports the written GoZ file as a Tool/SubTool.
+
+This works, but `[ShellExecute]` adds about five seconds of fixed delay in ZBrush 2022.
+
+`Send To Plasticity` already uses Rust DLL + `[FileExecute]`, which avoids that delay.
+
+## UI Direction
+
+Do not require a persistent `Connect` button. Blender needs `Connect` because its add-on has live link and a long-lived handler. This bridge is one-shot.
+
+Current palette shape:
+
+```text
+Quality
+Import From Plasticity
+Send To Plasticity
+Open Log
+```
+
+The old diagnostic buttons (`Import Written GoZ`, `Debug * Ping`) were useful during `[FileExecute]` bring-up but should not remain in the normal ZPlugin UI. A future diagnostic can be added as a single explicit `Check Bridge` action if needed. Import and Send should directly connect, do work, and close.
+
+## Rust Import Responsibility
+
+Add DLL export:
+
+```text
+pzb_import_from_plasticity
+```
+
+Input text format:
+
+```text
+<bridge_dir>|<server>|<quality>
+```
+
+Rust does:
+
+1. connect to Plasticity
+2. handshake
+3. `LIST_VISIBLE_1`, fallback to `LIST_ALL_1`
+4. select mesh objects: solid and sheet
+5. `REFACET_SOME_1` for all visible mesh object ids
+6. convert Plasticity Z-up to ZBrush GoZ coordinates
+7. write one `.GoZ` and `.ztn` per mesh
+8. write multi-line `GoZ_ObjectList.txt`
+9. write `GoB_variables.zvr`
+10. write `bridge_metadata.json`, `bridge.log`, and `results/import_from_plasticity_native.json`
+
+ZScript remains responsible for ZBrush-owned operations:
+
+1. call `[FileExecute]`
+2. if result is positive, run `PZBImportGoZ`
+3. ZBrush imports every line in `GoZ_ObjectList.txt` as SubTools
+
+## Multi Object Behavior
+
+First Rust version imports all visible Plasticity mesh objects as separate SubTools.
+
+Object naming:
+
+```text
+PZB_<Plasticity object name or plasticity_<id>>_<stable id>
+```
+
+GoZ files stay under:
+
+```text
+%PUBLIC%/Pixologic/GoZProjects/Default/
+```
+
+The object list contains one base path per line.
+
+## Folder / Incremental Update Scope
+
+Do not include SubTool folder management in the first Rust import pass.
+
+Reason:
+
+- GoZ artifact generation is deterministic and testable.
+- ZBrush SubTool folder commands need separate ZBrush 2022 validation.
+- ZBrush does not expose a stable external id for a SubTool through this bridge yet.
+
+Future folder behavior should be implemented in ZScript after the Rust import is stable:
+
+1. create or locate `Plasticity` SubTool folder
+2. optionally clear its contents
+3. import all current GoZ objects into that folder
+
+True incremental update should be treated as a later feature. It needs per-object metadata and a reliable way to map Plasticity stable ids to existing ZBrush SubTools.
+
+## Direct Mesh Construction
+
+Rust DLL should not try to directly construct a ZBrush SubTool mesh.
+
+`[FileExecute]` gives ZScript a synchronous native call, not access to ZBrush internal mesh APIs. The stable path is:
+
+```text
+Rust writes GoZ -> ZScript calls Tool:Import
+```
+
+OBJ remains possible, but GoZ is preferred for multi-object import and existing ZBrush import behavior.
+
+## Verification
+
+Minimum automated checks:
+
+```powershell
+cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
+.\.venv\Scripts\python -m compileall -q src
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+```
+
+Manual checks:
+
+1. reload `PlasticityZBrushBridge.txt` in ZBrush 2022
+2. click `Import From Plasticity`
+3. confirm `results/import_from_plasticity_native.json`
+4. confirm multi-line `%PUBLIC%/Pixologic/GoZBrush/GoZ_ObjectList.txt` when Plasticity has multiple visible mesh objects
+5. confirm ZBrush imports them as SubTools

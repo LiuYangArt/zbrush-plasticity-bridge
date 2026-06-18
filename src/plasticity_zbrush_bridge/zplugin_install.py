@@ -79,10 +79,7 @@ def install_zplugin(
     commands_dir.mkdir(parents=True, exist_ok=True)
     for stale_command in commands_dir.glob("*.cmd"):
         stale_command.unlink()
-    _write_import_goz_wrappers(commands_dir, helper, server, import_script)
     _write_open_log_wrapper(commands_dir, bridge)
-    _write_debug_ping_wrapper(commands_dir, bridge, helper)
-    _write_debug_async_ping_wrapper(commands_dir, bridge, helper)
     (bridge / "results").mkdir(parents=True, exist_ok=True)
     config = {
         "helper_python": str(helper),
@@ -97,44 +94,6 @@ def install_zplugin(
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return ZPluginInstallResult(str(target), str(config_path), str(helper), str(launcher), str(import_script))
 
-
-def _write_import_goz_wrappers(commands_dir: Path, helper: Path, server: str, import_script: Path) -> None:
-    for quality in ("low", "medium", "high"):
-        path = commands_dir / f"import_from_plasticity_goz_{quality}.cmd"
-        path.write_text(
-            f'@echo off\r\n'
-            f'echo %DATE% %TIME% cwd=%CD% quality={quality}>> "{commands_dir.parent / "bridge_helper_invocations.log"}"\r\n'
-            f'"{helper}" -m plasticity_zbrush_bridge helper-import-from-plasticity-goz --server {server} --quality {quality} --no-launch-zbrush --script "{import_script}" '
-            f'1>> "{commands_dir.parent / "bridge_helper_stdout.log"}" 2>> "{commands_dir.parent / "bridge_helper_stderr.log"}"\r\n',
-            encoding="utf-8",
-        )
-
-
-def _write_debug_ping_wrapper(commands_dir: Path, bridge: Path, helper: Path) -> None:
-    path = commands_dir / "debug_ping.cmd"
-    path.write_text(
-        f'@echo off\r\n'
-        f'>> "{bridge / "debug_ping_cmd.log"}" echo %DATE% %TIME% cmd_start debug-ping\r\n'
-        f'"{helper}" -m plasticity_zbrush_bridge debug-ping '
-        f'1>> "{bridge / "bridge_helper_stdout.log"}" 2>> "{bridge / "bridge_helper_stderr.log"}"\r\n'
-        f'set pzb_debug_errorlevel=%ERRORLEVEL%\r\n'
-        f'>> "{bridge / "debug_ping_cmd.log"}" echo %DATE% %TIME% cmd_end errorlevel=%pzb_debug_errorlevel%\r\n'
-        f'exit /b 0\r\n',
-        encoding="utf-8",
-    )
-
-
-def _write_debug_async_ping_wrapper(commands_dir: Path, bridge: Path, helper: Path) -> None:
-    path = commands_dir / "debug_async_ping.cmd"
-    path.write_text(
-        f'@echo off\r\n'
-        f'>> "{bridge / "debug_async_ping_cmd.log"}" echo %DATE% %TIME% cmd_start debug-async-ping\r\n'
-        f'start "" /B "{helper}" -m plasticity_zbrush_bridge debug-ping '
-        f'1>> "{bridge / "bridge_helper_stdout.log"}" 2>> "{bridge / "bridge_helper_stderr.log"}"\r\n'
-        f'>> "{bridge / "debug_async_ping_cmd.log"}" echo %DATE% %TIME% cmd_launched\r\n'
-        f'exit /b 0\r\n',
-        encoding="utf-8",
-    )
 
 
 def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | None:
