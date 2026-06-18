@@ -73,6 +73,13 @@ SHOW_HELP_WINDOW = FALSE
 
 每次写 GoZ global state 前记录旧值到 `bridge.log`。
 
+命名规则：
+
+- SubTool 显示名只用于人读，不作为 identity。
+- Plasticity 原名先做 ZBrush-safe sanitize：`.`、路径非法字符、控制字符替换为 `_`，首尾空格/点/下划线裁掉，空名变为 `mesh`。
+- ZBrush 会把 GoZ 文件 stem 显示到 SubTool UI；由于同目录 `.GoZ` 文件不能重名，当前稳定方案保留 `PZB_<stable_id>_<sanitized display name>`。
+- `bridge_metadata.json.import_objects[]` 保存 `stable_id`、`version_id`、显示名、Plasticity 原名、GoZ path；后续增量更新只能按 metadata/ID 做，不按 SubTool 显示名做。精确保留重名需后续验证 ZScript post-import rename。
+
 ## 5. Script 策略
 
 项目维护源码：

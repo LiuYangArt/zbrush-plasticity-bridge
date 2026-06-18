@@ -60,6 +60,8 @@ struct ImportedObjectMetadata {
     stable_id: u32,
     version_id: u32,
     name: String,
+    #[serde(default)]
+    original_name: String,
     goz_path: String,
 }
 
@@ -242,11 +244,17 @@ fn import_from_plasticity(
     let mut result_items = String::new();
     let mut last_goz = String::new();
     let filename = results[0].filename.clone();
+    cleanup_previous_import_artifacts(&bridge_dir, &paths.project_dir)?;
 
     for (index, mut item) in results.into_iter().enumerate() {
         plasticity_to_zbrush(&mut item.mesh);
-        item.mesh.name = sanitize_owned_object_name(&format!("{}_{}", item.mesh.name, item.stable_id));
-        let base_path = paths.project_dir.join(&item.mesh.name);
+        let original_name = item.mesh.name.clone();
+        let display_name = owned_goz_file_stem(
+            item.stable_id,
+            &sanitize_zbrush_subtool_name(&original_name),
+        );
+        item.mesh.name = display_name.clone();
+        let base_path = paths.project_dir.join(&display_name);
         let goz_path = path_with_suffix(&base_path, ".GoZ");
         let ztn_path = path_with_suffix(&base_path, ".ztn");
         atomic_write_goz(&goz_path, &item.mesh)?;
@@ -259,10 +267,11 @@ fn import_from_plasticity(
             result_items.push_str(",\n");
         }
         result_items.push_str(&format!(
-            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"goz_path\": \"{}\", \"vertices\": {}, \"faces\": {}}}",
+            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"original_name\": \"{}\", \"goz_path\": \"{}\", \"vertices\": {}, \"faces\": {}}}",
             item.stable_id,
             item.version_id,
-            escape_json(&item.mesh.name),
+            escape_json(&display_name),
+            escape_json(&original_name),
             escape_json(&last_goz),
             item.mesh.positions.len() / 3,
             item.mesh.sizes.len()
@@ -270,7 +279,8 @@ fn import_from_plasticity(
         imported.push(ImportedObjectMetadata {
             stable_id: item.stable_id,
             version_id: item.version_id,
-            name: item.mesh.name.clone(),
+            name: display_name.clone(),
+            original_name,
             goz_path: last_goz.clone(),
         });
         append_log(
@@ -335,7 +345,8 @@ fn fetch_plasticity_meshes(
     let (mut socket, _) = connect(format!("ws://{}", server))?;
     let mut message_id = 0_u32;
     handshake(&mut socket, &mut message_id)?;
-    let (mut filename, mut objects) = list_mesh_objects(&mut socket, MESSAGE_LIST_VISIBLE_1, &mut message_id)?;
+    let (mut filename, mut objects) =
+        list_mesh_objects(&mut socket, MESSAGE_LIST_VISIBLE_1, &mut message_id)?;
     if objects.is_empty() {
         let fallback = list_mesh_objects(&mut socket, MESSAGE_LIST_ALL_1, &mut message_id)?;
         filename = fallback.0;
@@ -345,7 +356,14 @@ fn fetch_plasticity_meshes(
         return Err("Plasticity returned no visible or available mesh objects".into());
     }
     let object_ids: Vec<u32> = objects.iter().map(|object| object.id).collect();
-    refacet_some(&mut socket, &filename, &object_ids, options, &mut message_id, &objects)
+    refacet_some(
+        &mut socket,
+        &filename,
+        &object_ids,
+        options,
+        &mut message_id,
+        &objects,
+    )
 }
 fn put_mesh(
     server: &str,
@@ -434,7 +452,10 @@ fn refacet_some(
     decode_refacet_result(&response, source_objects)
 }
 
-fn decode_transaction(message: &[u8], mut offset: usize) -> Result<(String, Vec<PlasticityObject>), Box<dyn std::error::Error>> {
+fn decode_transaction(
+    message: &[u8],
+    mut offset: usize,
+) -> Result<(String, Vec<PlasticityObject>), Box<dyn std::error::Error>> {
     let filename = read_str(message, &mut offset)?;
     let _file_version = read_u32(message, &mut offset)?;
     let item_count = read_u32(message, &mut offset)?;
@@ -442,7 +463,9 @@ fn decode_transaction(message: &[u8], mut offset: usize) -> Result<(String, Vec<
     for _ in 0..item_count {
         let item_length = read_u32(message, &mut offset)? as usize;
         if offset + item_length > message.len() {
-            return Err("Unexpected end of Plasticity response while reading transaction item".into());
+            return Err(
+                "Unexpected end of Plasticity response while reading transaction item".into(),
+            );
         }
         let item = &message[offset..offset + item_length];
         offset += item_length;
@@ -479,7 +502,11 @@ fn decode_message_item(item: &[u8]) -> Result<Vec<PlasticityObject>, Box<dyn std
         } else if object_type != OBJECT_GROUP {
             // Unknown non-mesh item type: keep basic data and assume it has no mesh arrays.
         }
-        objects.push(PlasticityObject { object_type, id, name });
+        objects.push(PlasticityObject {
+            object_type,
+            id,
+            name,
+        });
     }
     Ok(objects)
 }
@@ -527,7 +554,12 @@ fn decode_refacet_result(
             source_name.to_owned()
         };
         results.push(ImportMeshResult {
-            mesh: MeshData { name, positions, indices, sizes },
+            mesh: MeshData {
+                name,
+                positions,
+                indices,
+                sizes,
+            },
             filename: filename.clone(),
             stable_id,
             version_id,
@@ -691,7 +723,14 @@ fn write_goz(path: &Path, mesh: &MeshData) -> Result<(), Box<dyn std::error::Err
                 push_u32(&mut payload, face[2]);
                 push_u32(&mut payload, face[3]);
             }
-            other => return Err(format!("GoZ only supports triangle and quad faces; got {} in {}", other, path.display()).into()),
+            other => {
+                return Err(format!(
+                    "GoZ only supports triangle and quad faces; got {} in {}",
+                    other,
+                    path.display()
+                )
+                .into())
+            }
         }
     }
     payload.extend_from_slice(&[0_u8; 16]);
@@ -701,11 +740,22 @@ fn write_goz(path: &Path, mesh: &MeshData) -> Result<(), Box<dyn std::error::Err
 
 fn validate_mesh(mesh: &MeshData, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if mesh.positions.len() % 3 != 0 {
-        return Err(format!("Mesh positions length is not divisible by 3 in {}: {}", path.display(), mesh.positions.len()).into());
+        return Err(format!(
+            "Mesh positions length is not divisible by 3 in {}: {}",
+            path.display(),
+            mesh.positions.len()
+        )
+        .into());
     }
     let expected: u32 = mesh.sizes.iter().sum();
     if expected as usize != mesh.indices.len() {
-        return Err(format!("Mesh face sizes do not match index count in {}: {} != {}", path.display(), expected, mesh.indices.len()).into());
+        return Err(format!(
+            "Mesh face sizes do not match index count in {}: {} != {}",
+            path.display(),
+            expected,
+            mesh.indices.len()
+        )
+        .into());
     }
     Ok(())
 }
@@ -812,7 +862,10 @@ fn read_str(message: &[u8], offset: &mut usize) -> Result<String, Box<dyn std::e
     Ok(String::from_utf8(raw.to_vec())?)
 }
 
-fn read_i32_array(message: &[u8], offset: &mut usize) -> Result<Vec<i32>, Box<dyn std::error::Error>> {
+fn read_i32_array(
+    message: &[u8],
+    offset: &mut usize,
+) -> Result<Vec<i32>, Box<dyn std::error::Error>> {
     let count = read_u32(message, offset)? as usize;
     if *offset + count * 4 > message.len() {
         return Err("Unexpected end of Plasticity response while reading i32 array".into());
@@ -824,14 +877,19 @@ fn read_i32_array(message: &[u8], offset: &mut usize) -> Result<Vec<i32>, Box<dy
     Ok(values)
 }
 
-fn read_f32_array(message: &[u8], offset: &mut usize) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+fn read_f32_array(
+    message: &[u8],
+    offset: &mut usize,
+) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
     let count = read_u32(message, offset)? as usize;
     if *offset + count * 4 > message.len() {
         return Err("Unexpected end of Plasticity response while reading f32 array".into());
     }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
-        values.push(f32::from_le_bytes(message[*offset..*offset + 4].try_into()?));
+        values.push(f32::from_le_bytes(
+            message[*offset..*offset + 4].try_into()?,
+        ));
         *offset += 4;
     }
     Ok(values)
@@ -857,7 +915,11 @@ fn skip_i32_triplets(message: &[u8], offset: &mut usize) -> Result<(), Box<dyn s
     skip_bytes(message, offset, count * 3 * 4)
 }
 
-fn skip_bytes(message: &[u8], offset: &mut usize, count: usize) -> Result<(), Box<dyn std::error::Error>> {
+fn skip_bytes(
+    message: &[u8],
+    offset: &mut usize,
+    count: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     if *offset + count > message.len() {
         return Err("Unexpected end of Plasticity response while skipping payload".into());
     }
@@ -879,10 +941,17 @@ fn push_str(buffer: &mut Vec<u8>, value: &str) {
     let padding = (4 - (raw.len() % 4)) % 4;
     buffer.extend(std::iter::repeat(0).take(padding));
 }
-fn sizes_from_face_facets(face_facets: &[i32], index_count: usize) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+fn sizes_from_face_facets(
+    face_facets: &[i32],
+    index_count: usize,
+) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
     if face_facets.is_empty() {
         if index_count % 3 != 0 {
-            return Err(format!("Triangulated refacet index count is not divisible by 3: {}", index_count).into());
+            return Err(format!(
+                "Triangulated refacet index count is not divisible by 3: {}",
+                index_count
+            )
+            .into());
         }
         return Ok(vec![3; index_count / 3]);
     }
@@ -897,7 +966,11 @@ fn sizes_from_face_facets(face_facets: &[i32], index_count: usize) -> Result<Vec
     sizes.push((face_facets.len() - start) as u32);
     let sum: u32 = sizes.iter().sum();
     if sum as usize != index_count {
-        return Err(format!("Refacet face metadata length {} does not match index count {}", sum, index_count).into());
+        return Err(format!(
+            "Refacet face metadata length {} does not match index count {}",
+            sum, index_count
+        )
+        .into());
     }
     Ok(sizes)
 }
@@ -971,7 +1044,11 @@ fn default_goz_paths() -> GoZPaths {
     let gozbrush_dir = pixologic.join("GoZBrush");
     let project_dir = pixologic.join("GoZProjects").join("Default");
     let object_list_path = gozbrush_dir.join("GoZ_ObjectList.txt");
-    GoZPaths { gozbrush_dir, project_dir, object_list_path }
+    GoZPaths {
+        gozbrush_dir,
+        project_dir,
+        object_list_path,
+    }
 }
 
 fn ensure_goz_dirs(paths: &GoZPaths) -> std::io::Result<()> {
@@ -986,7 +1063,9 @@ fn cleanup_owned_goz_artifacts(project_dir: &Path) -> std::io::Result<()> {
     }
     for entry in fs::read_dir(project_dir)? {
         let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue; };
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
         if name.starts_with(OWNED_OBJECT_PREFIX)
             && (name.ends_with(".GoZ")
                 || name.ends_with(".ztn")
@@ -997,6 +1076,53 @@ fn cleanup_owned_goz_artifacts(project_dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn cleanup_previous_import_artifacts(
+    bridge_dir: &Path,
+    project_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let metadata_path = bridge_dir.join("bridge_metadata.json");
+    let metadata = load_metadata(&metadata_path).map_err(|error| {
+        format!(
+            "Failed to load previous import metadata {}: {}",
+            metadata_path.display(),
+            error
+        )
+    })?;
+    for item in metadata.import_objects {
+        if item.goz_path.trim().is_empty() {
+            continue;
+        }
+        let goz_path = PathBuf::from(item.goz_path.replace('/', "\\"));
+        if !is_path_inside_dir(&goz_path, project_dir) {
+            continue;
+        }
+        remove_file_if_exists(&goz_path)?;
+        remove_file_if_exists(&goz_path.with_extension("ztn"))?;
+    }
+    Ok(())
+}
+
+fn is_path_inside_dir(path: &Path, dir: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    normalize_path_text(parent) == normalize_path_text(dir)
+}
+
+fn normalize_path_text(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+}
+
+fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn write_gob_variables(project_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -1072,21 +1198,54 @@ fn path_to_goz_text(path: &Path, trailing_slash: bool) -> String {
     text
 }
 
-fn sanitize_owned_object_name(name: &str) -> String {
+fn sanitize_zbrush_subtool_name(name: &str) -> String {
     let mut cleaned = String::new();
     for ch in name.chars() {
-        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || ch.is_control() {
+        if matches!(
+            ch,
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '.'
+        ) || ch.is_control()
+        {
             cleaned.push('_');
         } else {
             cleaned.push(ch);
         }
     }
     let cleaned = cleaned.trim_matches(|ch| ch == ' ' || ch == '.' || ch == '_');
-    let cleaned = if cleaned.is_empty() { "mesh" } else { cleaned };
-    if cleaned.starts_with(OWNED_OBJECT_PREFIX) {
-        cleaned.to_owned()
+    if cleaned.is_empty() {
+        "mesh".to_owned()
     } else {
-        format!("{}{}", OWNED_OBJECT_PREFIX, cleaned)
+        cleaned.to_owned()
+    }
+}
+
+fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
+    format!(
+        "{}{}_{}",
+        OWNED_OBJECT_PREFIX,
+        stable_id,
+        sanitize_zbrush_subtool_name(display_name)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{owned_goz_file_stem, sanitize_zbrush_subtool_name};
+
+    #[test]
+    fn zbrush_display_name_replaces_dot_suffixes() {
+        assert_eq!(sanitize_zbrush_subtool_name("Extruded.002"), "Extruded_002");
+        assert_eq!(sanitize_zbrush_subtool_name("..."), "mesh");
+    }
+
+    #[test]
+    fn goz_file_stem_uses_stable_id_to_preserve_duplicate_identity() {
+        let display_name = sanitize_zbrush_subtool_name("Extruded.002");
+        assert_eq!(display_name, "Extruded_002");
+        assert_eq!(
+            owned_goz_file_stem(28, &display_name),
+            "PZB_28_Extruded_002"
+        );
     }
 }
 fn write_ping(
@@ -1134,7 +1293,11 @@ fn write_failure_result(bridge_dir: &Path, error: &str, start: Instant) -> std::
         json,
     )
 }
-fn write_import_failure_result(bridge_dir: &Path, error: &str, start: Instant) -> std::io::Result<()> {
+fn write_import_failure_result(
+    bridge_dir: &Path,
+    error: &str,
+    start: Instant,
+) -> std::io::Result<()> {
     fs::create_dir_all(bridge_dir.join("results"))?;
     let json = format!(
         "{{\n  \"ok\": false,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\"\n}}\n",

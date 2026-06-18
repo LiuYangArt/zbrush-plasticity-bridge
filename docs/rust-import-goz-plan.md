@@ -76,11 +76,19 @@ ZScript remains responsible for ZBrush-owned operations:
 
 First Rust version imports all visible Plasticity mesh objects as separate SubTools.
 
-Object naming:
+Object identity and naming:
 
 ```text
-PZB_<Plasticity object name or plasticity_<id>>_<stable id>
+SubTool display name: <Plasticity object name sanitized for ZBrush>
+GoZ file stem / SubTool display name: PZB_<stable id>_<sanitized display name>
 ```
+
+Rules:
+
+- Do not use Plasticity/ZBrush visible names as identity; both apps allow duplicate names.
+- ZBrush displays the GoZ file stem in the SubTool list. Because GoZ files in one directory cannot have duplicate names, the first stable implementation keeps `PZB_<stable_id>_` in the stem/display name.
+- Replace `.` and Windows path-invalid characters with `_` for ZBrush display names. ZBrush treats dots like extension separators in manual rename flows and may truncate names such as `aaaa.001` to `aaaa`.
+- Store identity in metadata: `stable_id`, `version_id`, sanitized display name, original Plasticity name, GoZ path, and import order. Exact duplicate UI names are deferred until a ZScript post-import rename path is validated.
 
 GoZ files stay under:
 
