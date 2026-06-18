@@ -163,3 +163,17 @@ ZScript `StrMerge` 最多只支持 12 个字符串输入；Refacet 参数一次�
 #### Fix
 
 把 Refacet 参数构造拆成多次 bounded `StrMerge` append，每次输入数不超过 ZScript 2022 命令限制。实机报错截图还显示安装目录仍是旧版，因此修复后必须重新运行 `install-zplugin` 并 reload 安装目录的 `.txt`。
+
+### 2026-06-18 Refacet UI state reset after import script reload
+
+#### Symptom
+
+第一次 Refacet 成功；再次用界面上看似相同参数点击 `Current` 或 `All PZB SubTools` 时，结果回到原始 import/默认参数。日志显示最后一次 DLL 实际收到 `max_sides=3`，而不是前一次 quad 的 `max_sides=4`。
+
+#### Root cause
+
+Refacet 参数依赖 ZScript 变量缓存。Refacet 成功后会 `[IPress,"ZScript:Load"]` 加载 import 脚本，插件变量可能回到默认值；按钮再次执行时只读取缓存变量，导致按默认 Tri 参数发给 DLL。
+
+#### Fix
+
+新增 `refacet_state.zvr` 持久化：每个 Refacet 控件 callback 更新变量后立即 `VarSave`；`PZBBuildRefacetArgs` 开始时 `VarLoad` 恢复状态，再拼接 DLL 参数。按钮路径不直接 `IGet` 自定义控件，避免复发之前的 ZBrush 2022 自定义控件 lookup 问题。并在调用前写入 `zscript_trace refacet_args ...`，以后可直接从 `bridge.log` 确认按钮实际发送的参数。
