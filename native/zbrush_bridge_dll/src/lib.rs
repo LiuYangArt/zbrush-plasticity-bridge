@@ -485,13 +485,8 @@ fn import_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (
-        bridge_dir,
-        server,
-        quality,
-        has_zbrush_plasticity_subtools,
-        zbrush_stable_ids,
-    ) = parse_import_input(optional_text_input);
+    let (bridge_dir, server, quality, has_zbrush_plasticity_subtools, zbrush_stable_ids) =
+        parse_import_input(optional_text_input);
     fs::create_dir_all(bridge_dir.join("results"))?;
     append_log(
         &bridge_dir,
@@ -559,25 +554,9 @@ fn import_from_plasticity(
         .iter()
         .map(|item| (item.stable_id, item))
         .collect();
-    let needs_unknown_old_subtool_delete = incremental_plan
-        .changed
-        .iter()
-        .chain(incremental_plan.deleted.iter())
-        .any(|stable_id| {
-            previous_by_id
-                .get(stable_id)
-                .map(|item| item.zbrush_subtool_id == 0)
-                .unwrap_or(false)
-        });
-    let force_replace_all_existing_plasticity = has_zbrush_plasticity_subtools
-        && (plasticity_file_changed || needs_unknown_old_subtool_delete);
+    let force_replace_all_existing_plasticity =
+        has_zbrush_plasticity_subtools && plasticity_file_changed;
     if force_replace_all_existing_plasticity {
-        if needs_unknown_old_subtool_delete {
-            append_log(
-                &bridge_dir,
-                "import forcing full refresh because previous metadata has no ZBrush SubTool IDs",
-            )?;
-        }
         incremental_plan = ImportIncrementalPlan {
             added: Vec::new(),
             changed: results.iter().map(|item| item.stable_id).collect(),
@@ -599,30 +578,25 @@ fn import_from_plasticity(
         .chain(incremental_plan.changed.iter())
         .copied()
         .collect();
-    let delete_subtool_ids: Vec<u64> = if force_replace_all_existing_plasticity {
+    let delete_stable_ids: Vec<u32> = if force_replace_all_existing_plasticity {
         Vec::new()
     } else {
         incremental_plan
             .changed
             .iter()
             .chain(incremental_plan.deleted.iter())
-            .filter_map(|stable_id| {
-                previous_by_id
-                    .get(stable_id)
-                    .map(|item| item.zbrush_subtool_id)
-            })
-            .filter(|subtool_id| *subtool_id > 0)
+            .copied()
             .collect()
     };
     write_import_incremental_plan(&bridge_dir, &incremental_plan)?;
     let action_mode = if force_replace_all_existing_plasticity {
         "delete_old_plasticity"
-    } else if delete_subtool_ids.is_empty() {
+    } else if delete_stable_ids.is_empty() {
         "none"
     } else {
-        "delete_ids"
+        "delete_stable_ids"
     };
-    write_import_subtool_actions(&bridge_dir, action_mode, &delete_subtool_ids)?;
+    write_import_subtool_actions(&bridge_dir, action_mode, &delete_stable_ids)?;
     append_log(
         &bridge_dir,
         &format!(
@@ -1268,13 +1242,13 @@ fn write_import_incremental_plan(
 fn write_import_subtool_actions(
     bridge_dir: &Path,
     mode: &str,
-    delete_subtool_ids: &[u64],
+    delete_stable_ids: &[u32],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut text = String::new();
     text.push_str(mode);
     text.push('\n');
-    for subtool_id in delete_subtool_ids {
-        text.push_str(&subtool_id.to_string());
+    for stable_id in delete_stable_ids {
+        text.push_str(&stable_id.to_string());
         text.push('\n');
     }
     let action_path = bridge_dir
@@ -1851,22 +1825,35 @@ mod tests {
 
     #[test]
     fn import_actions_can_explicitly_skip_delete_when_no_ids_exist() {
-        let bridge_dir = std::env::temp_dir().join(format!(
-            "pzb-actions-none-{}",
-            std::process::id()
-        ));
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-actions-none-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&bridge_dir);
         std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
 
         write_import_subtool_actions(&bridge_dir, "none", &[]).unwrap();
 
-        let action_text = std::fs::read_to_string(
-            bridge_dir.join("results").join("import_subtool_actions.txt"),
-        )
-        .unwrap();
-        assert_eq!(action_text, "none
-");
+        let action_path = bridge_dir
+            .join("results")
+            .join("import_subtool_actions.txt");
+        let action_text = std::fs::read_to_string(&action_path).unwrap();
+        assert_eq!(
+            action_text,
+            "none
+"
+        );
         assert!(!action_text.contains("delete_ids"));
+
+        write_import_subtool_actions(&bridge_dir, "delete_stable_ids", &[26, 48, 51]).unwrap();
+        let action_text = std::fs::read_to_string(&action_path).unwrap();
+        assert_eq!(
+            action_text,
+            "delete_stable_ids
+26
+48
+51
+"
+        );
+        assert!(!action_text.contains("566824"));
         let _ = std::fs::remove_dir_all(&bridge_dir);
     }
 

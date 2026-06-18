@@ -167,7 +167,7 @@
         [MemCreateFromFile,PZB_ActionModeMem,pzbActionFile]
         [VarDef,pzbActionLine,""]
         [VarSet,pzbActionLineBytes,[MemReadString,PZB_ActionModeMem,pzbActionLine,0,1]]
-        [If,[StrFind,"delete_ids",pzbActionLine] > -1,
+        [If,[StrFind,"delete_stable_ids",pzbActionLine] > -1,
             [VarSet,pzbActionMode,1]
         ]
         [If,[StrFind,"delete_old_plasticity",pzbActionLine] > -1,
@@ -205,44 +205,87 @@
     ]
 ,pzbDeletedCount]
 
-[RoutineDef,PZBDeleteSubToolByID,
-    [VarSet,pzbDeleteResult,0]
-    [VarSet,pzbDeleteIndex,[SubToolLocate,pzbDeleteID]]
-    [If,pzbDeleteIndex > -1,
-        [SubToolSelect,pzbDeleteIndex]
-        [If,[IExists,"Tool:SubTool:Delete"],
-            [IKeyPress,13,[IPress,"Tool:SubTool:Delete"]]
-            [VarSet,pzbDeleteResult,1]
+[RoutineDef,PZBDeleteSubToolsByStableID,
+    [VarSet,pzbDeleteStableResult,0]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,pzbDeleteStablePrefix,[StrMerge,"PZB_",pzbDeleteStableID,"_"]]
+        [Loop,maxObjects,
+            [VarSet,pzbDeletedThisStablePass,0]
+            [VarSet,pzbDeleteStableScanIndex,0]
+            [VarSet,pzbDeleteStableScanCount,[SubToolGetCount]]
+            [Loop,pzbDeleteStableScanCount,
+                [SubToolSelect,pzbDeleteStableScanIndex]
+                [VarSet,pzbDeleteStableName,""]
+                [RoutineCall,PZBGetCurrentSubToolName,pzbDeleteStableName]
+                [If,[StrFind,pzbDeleteStablePrefix,pzbDeleteStableName] == 0,
+                    [If,[IExists,"Tool:SubTool:Delete"],
+                        [IKeyPress,13,[IPress,"Tool:SubTool:Delete"]]
+                        [VarSet,pzbDeleteStableResult,[Val,pzbDeleteStableResult + 1]]
+                        [VarSet,pzbDeletedThisStablePass,1]
+                    ]
+                    [LoopExit]
+                ]
+                [VarSet,pzbDeleteStableScanIndex,[Val,pzbDeleteStableScanIndex + 1]]
+            ]
+            [If,pzbDeletedThisStablePass == 0,
+                [LoopExit]
+            ]
         ]
     ]
-,pzbDeleteID,pzbDeleteResult]
+,pzbDeleteStableID,pzbDeleteStableResult]
 
 [RoutineDef,PZBApplyImportDeleteActions,
     [VarSet,pzbDeletedCount,0]
     [If,pzbDeleteMode == 1,
-            [VarSet,pzbActionFile,[StrMerge,bridgeDir,"\results\import_subtool_actions.txt"]]
-            [If,[FileExists,pzbActionFile],
-                [MemCreateFromFile,PZB_DeleteActionsMem,pzbActionFile]
-                [VarSet,pzbDeleteMemIndex,0]
-                [VarDef,pzbDeleteLine,""]
-                [VarSet,pzbDeleteResult,0]
-                [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
-                [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + pzbDeleteLineBytes]]
-                [Loop,maxObjects,
-                    [If,pzbDeleteMemIndex >= [MemGetSize,PZB_DeleteActionsMem],
-                        [LoopExit]
+        [VarSet,pzbActionFile,[StrMerge,bridgeDir,"\results\import_subtool_actions.txt"]]
+        [If,[FileExists,pzbActionFile],
+            [MemCreateFromFile,PZB_DeleteActionsMem,pzbActionFile]
+            [VarSet,pzbDeleteMemIndex,0]
+            [VarDef,pzbDeleteLine,""]
+            [VarSet,pzbDeleteResult,0]
+            [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
+            [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + [StrLength,pzbDeleteLine]]]
+            [VarSet,pzbDeleteLineChar,0]
+            [If,pzbDeleteMemIndex < [MemGetSize,PZB_DeleteActionsMem],
+                [MemRead,PZB_DeleteActionsMem,pzbDeleteLineChar,2,pzbDeleteMemIndex]
+                [If,pzbDeleteLineChar == 13,
+                    [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + 1]]
+                    [If,pzbDeleteMemIndex < [MemGetSize,PZB_DeleteActionsMem],
+                        [MemRead,PZB_DeleteActionsMem,pzbDeleteLineChar,2,pzbDeleteMemIndex]
                     ]
-                    [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
-                    [VarSet,pzbDeleteID,[Val,pzbDeleteLine]]
-                    [If,pzbDeleteID > 0,
-                        [RoutineCall,PZBDeleteSubToolByID,pzbDeleteID,pzbDeleteResult]
-                        [VarSet,pzbDeletedCount,[Val,pzbDeletedCount + pzbDeleteResult]]
-                    ]
-                    [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + pzbDeleteLineBytes]]
                 ]
-                [MemDelete,PZB_DeleteActionsMem]
+                [If,pzbDeleteLineChar == 10,
+                    [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + 1]]
+                ]
             ]
+            [Loop,maxObjects,
+                [If,pzbDeleteMemIndex >= [MemGetSize,PZB_DeleteActionsMem],
+                    [LoopExit]
+                ]
+                [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
+                [VarSet,pzbDeleteStableID,[Val,pzbDeleteLine]]
+                [If,pzbDeleteStableID > 0,
+                    [RoutineCall,PZBDeleteSubToolsByStableID,pzbDeleteStableID,pzbDeleteResult]
+                    [VarSet,pzbDeletedCount,[Val,pzbDeletedCount + pzbDeleteResult]]
+                ]
+                [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + [StrLength,pzbDeleteLine]]]
+                [VarSet,pzbDeleteLineChar,0]
+                [If,pzbDeleteMemIndex < [MemGetSize,PZB_DeleteActionsMem],
+                    [MemRead,PZB_DeleteActionsMem,pzbDeleteLineChar,2,pzbDeleteMemIndex]
+                    [If,pzbDeleteLineChar == 13,
+                        [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + 1]]
+                        [If,pzbDeleteMemIndex < [MemGetSize,PZB_DeleteActionsMem],
+                            [MemRead,PZB_DeleteActionsMem,pzbDeleteLineChar,2,pzbDeleteMemIndex]
+                        ]
+                    ]
+                    [If,pzbDeleteLineChar == 10,
+                        [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + 1]]
+                    ]
+                ]
+            ]
+            [MemDelete,PZB_DeleteActionsMem]
         ]
+    ]
 ,pzbDeleteMode,pzbDeletedCount]
 
 [RoutineDef,PZBStableIDFromObjectName,

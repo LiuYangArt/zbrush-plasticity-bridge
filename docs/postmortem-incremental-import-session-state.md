@@ -122,3 +122,32 @@ Run:
 ```
 
 Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, import from a fresh ZBrush scene, and confirm all `GoZ_ObjectList.txt` entries become SubTools inside `Plasticity`.
+
+## Follow-up: stable-ID delete actions replace volatile SubTool IDs
+
+### Symptom
+
+On incremental import, changed Plasticity objects were imported again instead of replacing the old ZBrush SubTool. If an object was deleted in Plasticity, the matching ZBrush SubTool could remain.
+
+### Root Cause
+
+Rust wrote `import_subtool_actions.txt` with recorded ZBrush `SubToolGetID` values. ZScript then used `SubToolLocate` to delete those IDs before importing replacements. In practice those recorded SubTool IDs are not a reliable deletion key across ZBrush folder and GoZ import operations, while the SubTool names already carry the stable Plasticity identity as `PZB_<stable_id>_...`.
+
+### Fix
+
+Rust now writes `delete_stable_ids` actions for changed and deleted Plasticity stable IDs. ZScript scans current SubTools by the `PZB_<stable_id>_` prefix and deletes every matching old SubTool before loading the replacement GoZ list. This handles both changed objects and objects deleted in Plasticity, including any duplicates left by earlier failed replacement attempts.
+
+### Verification
+
+Run:
+
+```powershell
+cargo test --manifest-path native/zbrush_bridge_dll/Cargo.toml
+cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
+.\.venv\Scripts\python -m compileall -q src
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+```
+
+Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, change one Plasticity object and delete one Plasticity object, then import. The changed object should have one ZBrush SubTool, and the deleted object should be gone.
+
