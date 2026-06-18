@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import filecmp
+import hashlib
 import json
 import shutil
 import subprocess
@@ -55,8 +56,8 @@ def install_zplugin(
         encoding="utf-8",
     )
 
-    import_script = _install_import_script(project_zbrush_dir, bridge)
     rust_dll = _install_rust_dll(project_zbrush_dir, target_dir)
+    import_script = _install_import_script(project_zbrush_dir, bridge, rust_dll)
 
     target = target_dir / f"{PLUGIN_NAME}.txt"
     plugin_text = source.read_text(encoding="utf-8").replace(
@@ -109,11 +110,23 @@ def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | No
     target = plugin_resources / dll_name
     try:
         shutil.copy2(release_dll, target)
+        return target
     except PermissionError as error:
         if target.exists() and filecmp.cmp(release_dll, target, shallow=False):
             return target
-        raise RuntimeError(f"Failed to install Rust DLL because ZBrush is using a different DLL: {target}") from error
-    return target
+        fallback = _versioned_rust_dll_path(plugin_resources, release_dll)
+        try:
+            shutil.copy2(release_dll, fallback)
+        except PermissionError as fallback_error:
+            raise RuntimeError(
+                f"Failed to install Rust DLL because ZBrush is using the target DLL and fallback is locked: {target}"
+            ) from fallback_error
+        return fallback
+
+
+def _versioned_rust_dll_path(plugin_resources: Path, release_dll: Path) -> Path:
+    digest = hashlib.sha256(release_dll.read_bytes()).hexdigest()[:12]
+    return plugin_resources / f"{PLUGIN_NAME}_{digest}.dll"
 
 
 def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
@@ -126,13 +139,21 @@ def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
     )
 
 
-def _install_import_script(project_zbrush_dir: Path, bridge: Path) -> Path:
+def _install_import_script(project_zbrush_dir: Path, bridge: Path, rust_dll: Path | None) -> Path:
+    txt = project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
     zsc = project_zbrush_dir / "PlasticityZBrushBridge_Import.zsc"
-    source = zsc if zsc.exists() else project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
+    source = txt if txt.exists() else zsc
     if not source.exists():
         raise FileNotFoundError(f"ZBrush import script source not found: {source}")
     target = bridge / source.name
-    shutil.copy2(source, target)
+    script_text = source.read_text(encoding="utf-8")
+    if rust_dll is not None:
+        script_text = script_text.replace(DEFAULT_RUST_DLL_PATH, str(rust_dll))
+    script_text = script_text.replace(
+        "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge",
+        str(bridge),
+    )
+    target.write_text(script_text, encoding="utf-8")
     return target
 
 

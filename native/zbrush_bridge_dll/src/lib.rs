@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -74,7 +75,7 @@ struct ImportMeshResult {
     version_id: u32,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct ImportedObjectMetadata {
     stable_id: u32,
     version_id: u32,
@@ -82,11 +83,28 @@ struct ImportedObjectMetadata {
     #[serde(default)]
     original_name: String,
     goz_path: String,
+    #[serde(default)]
+    import_order: usize,
+    #[serde(default)]
+    zbrush_subtool_id: u64,
 }
 
 #[derive(Debug)]
 struct RefacetOptions {
     tolerance: f32,
+}
+#[derive(Debug, Default, Serialize)]
+struct ImportIncrementalPlan {
+    added: Vec<u32>,
+    changed: Vec<u32>,
+    unchanged: Vec<u32>,
+    deleted: Vec<u32>,
+}
+
+impl ImportIncrementalPlan {
+    fn import_count(&self) -> usize {
+        self.added.len() + self.changed.len()
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -172,11 +190,46 @@ pub extern "C" fn pzb_import_from_plasticity(
     match std::panic::catch_unwind(|| import_from_plasticity(optional_text_input, start)) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
-            let (bridge_dir, _, _) = parse_import_input(optional_text_input);
+            let (bridge_dir, _, _, _, _) = parse_import_input(optional_text_input);
             let _ = write_import_failure_result(&bridge_dir, &error.to_string(), start);
             let _ = append_log(
                 &bridge_dir,
                 &format!("import_from_plasticity failed error={}", error),
+            );
+            -1.0
+        }
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pzb_trace(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    match std::panic::catch_unwind(|| trace_from_zscript(optional_text_input)) {
+        Ok(Ok(())) => 1.0,
+        Ok(Err(_)) => -1.0,
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pzb_record_imported_subtool(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    match std::panic::catch_unwind(|| record_imported_subtool(optional_text_input)) {
+        Ok(Ok(())) => 1.0,
+        Ok(Err(error)) => {
+            let (bridge_dir, _, _) = parse_record_imported_subtool_input(optional_text_input);
+            let _ = append_log(
+                &bridge_dir,
+                &format!("record_imported_subtool failed error={}", error),
             );
             -1.0
         }
@@ -432,7 +485,13 @@ fn import_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (bridge_dir, server, quality) = parse_import_input(optional_text_input);
+    let (
+        bridge_dir,
+        server,
+        quality,
+        has_zbrush_plasticity_subtools,
+        zbrush_stable_ids,
+    ) = parse_import_input(optional_text_input);
     fs::create_dir_all(bridge_dir.join("results"))?;
     append_log(
         &bridge_dir,
@@ -452,6 +511,129 @@ fn import_from_plasticity(
         return Err("Plasticity returned no refaceted mesh items".into());
     }
 
+    let metadata_path = bridge_dir.join("bridge_metadata.json");
+    let previous_metadata = load_metadata(&metadata_path)?;
+    let filename = results[0].filename.clone();
+    let plasticity_file_changed = has_zbrush_plasticity_subtools
+        && is_different_plasticity_file(&previous_metadata.plasticity_filename, &filename);
+    let filtered_previous_import_objects: Vec<ImportedObjectMetadata>;
+    let previous_import_objects = if has_zbrush_plasticity_subtools {
+        if let Some(zbrush_stable_ids) = &zbrush_stable_ids {
+            filtered_previous_import_objects = previous_metadata
+                .import_objects
+                .iter()
+                .filter(|item| zbrush_stable_ids.contains(&item.stable_id))
+                .cloned()
+                .collect();
+            append_log(
+                &bridge_dir,
+                &format!(
+                    "import using ZBrush scene stable IDs count={} metadata_count={} matched_count={}",
+                    zbrush_stable_ids.len(),
+                    previous_metadata.import_objects.len(),
+                    filtered_previous_import_objects.len()
+                ),
+            )?;
+            filtered_previous_import_objects.as_slice()
+        } else {
+            previous_metadata.import_objects.as_slice()
+        }
+    } else {
+        append_log(
+            &bridge_dir,
+            "import forcing full import because ZBrush scene has no Plasticity SubTools",
+        )?;
+        &[]
+    };
+    if plasticity_file_changed {
+        append_log(
+            &bridge_dir,
+            &format!(
+                "import forcing full refresh because Plasticity filename changed from {:?} to {:?}",
+                previous_metadata.plasticity_filename, filename
+            ),
+        )?;
+    }
+    let mut incremental_plan = build_import_incremental_plan(previous_import_objects, &results);
+    let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_import_objects
+        .iter()
+        .map(|item| (item.stable_id, item))
+        .collect();
+    let needs_unknown_old_subtool_delete = incremental_plan
+        .changed
+        .iter()
+        .chain(incremental_plan.deleted.iter())
+        .any(|stable_id| {
+            previous_by_id
+                .get(stable_id)
+                .map(|item| item.zbrush_subtool_id == 0)
+                .unwrap_or(false)
+        });
+    let force_replace_all_existing_plasticity = has_zbrush_plasticity_subtools
+        && (plasticity_file_changed || needs_unknown_old_subtool_delete);
+    if force_replace_all_existing_plasticity {
+        if needs_unknown_old_subtool_delete {
+            append_log(
+                &bridge_dir,
+                "import forcing full refresh because previous metadata has no ZBrush SubTool IDs",
+            )?;
+        }
+        incremental_plan = ImportIncrementalPlan {
+            added: Vec::new(),
+            changed: results.iter().map(|item| item.stable_id).collect(),
+            unchanged: Vec::new(),
+            deleted: previous_import_objects
+                .iter()
+                .filter(|item| {
+                    !results
+                        .iter()
+                        .any(|current| current.stable_id == item.stable_id)
+                })
+                .map(|item| item.stable_id)
+                .collect(),
+        };
+    }
+    let import_ids: HashSet<u32> = incremental_plan
+        .added
+        .iter()
+        .chain(incremental_plan.changed.iter())
+        .copied()
+        .collect();
+    let delete_subtool_ids: Vec<u64> = if force_replace_all_existing_plasticity {
+        Vec::new()
+    } else {
+        incremental_plan
+            .changed
+            .iter()
+            .chain(incremental_plan.deleted.iter())
+            .filter_map(|stable_id| {
+                previous_by_id
+                    .get(stable_id)
+                    .map(|item| item.zbrush_subtool_id)
+            })
+            .filter(|subtool_id| *subtool_id > 0)
+            .collect()
+    };
+    write_import_incremental_plan(&bridge_dir, &incremental_plan)?;
+    let action_mode = if force_replace_all_existing_plasticity {
+        "delete_old_plasticity"
+    } else if delete_subtool_ids.is_empty() {
+        "none"
+    } else {
+        "delete_ids"
+    };
+    write_import_subtool_actions(&bridge_dir, action_mode, &delete_subtool_ids)?;
+    append_log(
+        &bridge_dir,
+        &format!(
+            "import incremental plan added={} changed={} unchanged={} deleted={}",
+            incremental_plan.added.len(),
+            incremental_plan.changed.len(),
+            incremental_plan.unchanged.len(),
+            incremental_plan.deleted.len()
+        ),
+    )?;
+
     let paths = default_goz_paths();
     ensure_goz_dirs(&paths)?;
     cleanup_owned_goz_artifacts(&paths.project_dir)?;
@@ -461,10 +643,10 @@ fn import_from_plasticity(
     let mut imported = Vec::new();
     let mut result_items = String::new();
     let mut last_goz = String::new();
-    let filename = results[0].filename.clone();
     cleanup_previous_import_artifacts(&bridge_dir, &paths.project_dir)?;
 
     for (index, mut item) in results.into_iter().enumerate() {
+        let should_import = import_ids.contains(&item.stable_id);
         plasticity_to_zbrush(&mut item.mesh);
         let original_name = item.mesh.name.clone();
         let display_name = owned_goz_file_stem(
@@ -475,22 +657,46 @@ fn import_from_plasticity(
         let base_path = paths.project_dir.join(&display_name);
         let goz_path = path_with_suffix(&base_path, ".GoZ");
         let ztn_path = path_with_suffix(&base_path, ".ztn");
-        atomic_write_goz(&goz_path, &item.mesh)?;
-        atomic_write_text(&ztn_path, &path_to_goz_text(&base_path, false))?;
-        object_list.push_str(&path_to_goz_text(&base_path, false));
-        object_list.push('\n');
-        last_goz = path_to_goz_text(&goz_path, false);
+        let goz_text = path_to_goz_text(&goz_path, false);
+
+        if should_import {
+            atomic_write_goz(&goz_path, &item.mesh)?;
+            atomic_write_text(&ztn_path, &path_to_goz_text(&base_path, false))?;
+            object_list.push_str(&path_to_goz_text(&base_path, false));
+            object_list.push('\n');
+            last_goz = goz_text.clone();
+            append_log(
+                &bridge_dir,
+                &format!(
+                    "import wrote goz={} stable_id={} version_id={} vertices={} faces={}",
+                    last_goz,
+                    item.stable_id,
+                    item.version_id,
+                    item.mesh.positions.len() / 3,
+                    item.mesh.sizes.len()
+                ),
+            )?;
+        } else {
+            append_log(
+                &bridge_dir,
+                &format!(
+                    "import skipped unchanged stable_id={} version_id={}",
+                    item.stable_id, item.version_id
+                ),
+            )?;
+        }
 
         if index > 0 {
             result_items.push_str(",\n");
         }
         result_items.push_str(&format!(
-            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"original_name\": \"{}\", \"goz_path\": \"{}\", \"vertices\": {}, \"faces\": {}}}",
+            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"original_name\": \"{}\", \"goz_path\": \"{}\", \"needs_import\": {}, \"vertices\": {}, \"faces\": {}}}",
             item.stable_id,
             item.version_id,
             escape_json(&display_name),
             escape_json(&original_name),
-            escape_json(&last_goz),
+            escape_json(&goz_text),
+            if should_import { "true" } else { "false" },
             item.mesh.positions.len() / 3,
             item.mesh.sizes.len()
         ));
@@ -499,25 +705,21 @@ fn import_from_plasticity(
             version_id: item.version_id,
             name: display_name.clone(),
             original_name,
-            goz_path: last_goz.clone(),
+            goz_path: goz_text,
+            import_order: index,
+            zbrush_subtool_id: previous_by_id
+                .get(&item.stable_id)
+                .map(|previous| previous.zbrush_subtool_id)
+                .unwrap_or(0),
         });
-        append_log(
-            &bridge_dir,
-            &format!(
-                "import wrote goz={} stable_id={} version_id={} vertices={} faces={}",
-                last_goz,
-                item.stable_id,
-                item.version_id,
-                item.mesh.positions.len() / 3,
-                item.mesh.sizes.len()
-            ),
-        )?;
     }
 
     atomic_write_text(&paths.object_list_path, &object_list)?;
-    require_nonempty(&paths.object_list_path)?;
+    if incremental_plan.import_count() > 0 {
+        require_nonempty(&paths.object_list_path)?;
+    }
 
-    let mut metadata = load_metadata(&bridge_dir.join("bridge_metadata.json"))?;
+    let mut metadata = previous_metadata;
     metadata.plasticity_filename = filename.clone();
     metadata.plasticity_stable_id = imported.first().map(|item| item.stable_id).unwrap_or(0);
     metadata.plasticity_version_id = imported.first().map(|item| item.version_id).unwrap_or(0);
@@ -526,16 +728,22 @@ fn import_from_plasticity(
     metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
     metadata.last_goz_object = last_goz.clone();
     metadata.import_objects = imported;
-    save_metadata(&bridge_dir.join("bridge_metadata.json"), &metadata)?;
+    save_metadata(&metadata_path, &metadata)?;
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let json = format!(
-        "{{\n  \"ok\": true,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"objects\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"ok\": true,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"incremental_plan_path\": \"{}\",\n  \"incremental_plan\": {{\n    \"added\": {},\n    \"changed\": {},\n    \"unchanged\": {},\n    \"deleted\": {},\n    \"import_count\": {}\n  }},\n  \"objects\": [\n{}\n  ]\n}}\n",
         elapsed_ms,
         escape_json(&server),
         escape_json(&quality),
         escape_json(&filename),
         escape_json(&paths.object_list_path.to_string_lossy()),
+        escape_json(&bridge_dir.join("results").join("import_incremental_plan.json").to_string_lossy()),
+        incremental_plan.added.len(),
+        incremental_plan.changed.len(),
+        incremental_plan.unchanged.len(),
+        incremental_plan.deleted.len(),
+        incremental_plan.import_count(),
         result_items
     );
     fs::write(
@@ -547,13 +755,14 @@ fn import_from_plasticity(
     append_log(
         &bridge_dir,
         &format!(
-            "import_from_plasticity ok count={} object_list={} elapsed_ms={:.3}",
+            "import_from_plasticity ok import_count={} total_count={} object_list={} elapsed_ms={:.3}",
+            incremental_plan.import_count(),
             metadata.import_objects.len(),
             paths.object_list_path.display(),
             elapsed_ms
         ),
     )?;
-    Ok(metadata.import_objects.len())
+    Ok(incremental_plan.import_count())
 }
 
 fn fetch_plasticity_meshes(
@@ -1012,6 +1221,112 @@ fn save_metadata(path: &Path, metadata: &BridgeMetadata) -> Result<(), Box<dyn s
     fs::write(path, serde_json::to_string_pretty(metadata)? + "\n")?;
     Ok(())
 }
+fn is_different_plasticity_file(previous_filename: &str, current_filename: &str) -> bool {
+    let previous = previous_filename.trim();
+    let current = current_filename.trim();
+    !previous.is_empty() && !current.is_empty() && previous != current
+}
+fn build_import_incremental_plan(
+    previous: &[ImportedObjectMetadata],
+    current: &[ImportMeshResult],
+) -> ImportIncrementalPlan {
+    let previous_by_id: HashMap<u32, &ImportedObjectMetadata> =
+        previous.iter().map(|item| (item.stable_id, item)).collect();
+    let current_ids: HashSet<u32> = current.iter().map(|item| item.stable_id).collect();
+    let mut plan = ImportIncrementalPlan::default();
+
+    for item in current {
+        match previous_by_id.get(&item.stable_id) {
+            Some(previous_item) if previous_item.version_id == item.version_id => {
+                plan.unchanged.push(item.stable_id);
+            }
+            Some(_) => plan.changed.push(item.stable_id),
+            None => plan.added.push(item.stable_id),
+        }
+    }
+
+    for item in previous {
+        if !current_ids.contains(&item.stable_id) {
+            plan.deleted.push(item.stable_id);
+        }
+    }
+
+    plan
+}
+
+fn write_import_incremental_plan(
+    bridge_dir: &Path,
+    plan: &ImportIncrementalPlan,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let plan_path = bridge_dir
+        .join("results")
+        .join("import_incremental_plan.json");
+    atomic_write_text(&plan_path, &(serde_json::to_string_pretty(plan)? + "\n"))?;
+    Ok(())
+}
+
+fn write_import_subtool_actions(
+    bridge_dir: &Path,
+    mode: &str,
+    delete_subtool_ids: &[u64],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut text = String::new();
+    text.push_str(mode);
+    text.push('\n');
+    for subtool_id in delete_subtool_ids {
+        text.push_str(&subtool_id.to_string());
+        text.push('\n');
+    }
+    let action_path = bridge_dir
+        .join("results")
+        .join("import_subtool_actions.txt");
+    atomic_write_text(&action_path, &text)?;
+    Ok(())
+}
+
+fn trace_from_zscript(ptr: *const c_char) -> Result<(), Box<dyn std::error::Error>> {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let mut parts = raw.splitn(2, '|');
+    let bridge_dir = parts
+        .next()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_bridge_dir);
+    let message = parts.next().unwrap_or("").trim();
+    append_log(&bridge_dir, &format!("zscript_trace {}", message))?;
+    Ok(())
+}
+
+fn record_imported_subtool(ptr: *const c_char) -> Result<(), Box<dyn std::error::Error>> {
+    let (bridge_dir, stable_id, zbrush_subtool_id) = parse_record_imported_subtool_input(ptr);
+    if stable_id == 0 || zbrush_subtool_id == 0 {
+        return Err(format!(
+            "Invalid imported SubTool record stable_id={} zbrush_subtool_id={}",
+            stable_id, zbrush_subtool_id
+        )
+        .into());
+    }
+    let metadata_path = bridge_dir.join("bridge_metadata.json");
+    let mut metadata = load_metadata(&metadata_path)?;
+    let Some(item) = metadata
+        .import_objects
+        .iter_mut()
+        .find(|item| item.stable_id == stable_id)
+    else {
+        return Err(format!("Imported stable_id={} is missing from metadata", stable_id).into());
+    };
+    item.zbrush_subtool_id = zbrush_subtool_id;
+    save_metadata(&metadata_path, &metadata)?;
+    append_log(
+        &bridge_dir,
+        &format!(
+            "recorded imported subtool stable_id={} zbrush_subtool_id={}",
+            stable_id, zbrush_subtool_id
+        ),
+    )?;
+    Ok(())
+}
 
 fn send_message(
     socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
@@ -1193,7 +1508,7 @@ fn sizes_from_face_facets(
     Ok(sizes)
 }
 
-fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String) {
+fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Option<HashSet<u32>>) {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
     let bridge_dir = parts
@@ -1214,7 +1529,23 @@ fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String) {
         .filter(|value| !value.is_empty())
         .unwrap_or("medium")
         .to_owned();
-    (bridge_dir, server, quality)
+    let has_zbrush_plasticity_subtools = parts
+        .get(3)
+        .map(|value| value.trim() == "1")
+        .unwrap_or(true);
+    let zbrush_stable_ids = parts.get(4).map(|value| {
+        value
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok())
+            .collect::<HashSet<u32>>()
+    });
+    (
+        bridge_dir,
+        server,
+        quality,
+        has_zbrush_plasticity_subtools,
+        zbrush_stable_ids,
+    )
 }
 
 fn quality_tolerance(quality: &str) -> f32 {
@@ -1224,6 +1555,26 @@ fn quality_tolerance(quality: &str) -> f32 {
         _ => 0.01,
     }
 }
+fn parse_record_imported_subtool_input(ptr: *const c_char) -> (PathBuf, u32, u64) {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let parts: Vec<&str> = raw.split('|').collect();
+    let bridge_dir = parts
+        .get(0)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_bridge_dir);
+    let stable_id = parts
+        .get(1)
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let zbrush_subtool_id = parts
+        .get(2)
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    (bridge_dir, stable_id, zbrush_subtool_id)
+}
+
 fn parse_send_input(ptr: *const c_char) -> (PathBuf, String) {
     let raw = read_c_string(ptr).unwrap_or_default();
     if let Some((bridge, server)) = raw.split_once('|') {
@@ -1448,7 +1799,11 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{owned_goz_file_stem, sanitize_zbrush_subtool_name};
+    use super::{
+        build_import_incremental_plan, is_different_plasticity_file, owned_goz_file_stem,
+        sanitize_zbrush_subtool_name, write_import_subtool_actions, ImportMeshResult,
+        ImportedObjectMetadata, MeshData,
+    };
 
     #[test]
     fn zbrush_display_name_replaces_dot_suffixes() {
@@ -1464,6 +1819,81 @@ mod tests {
             owned_goz_file_stem(28, &display_name),
             "PZB_28_Extruded_002"
         );
+    }
+    #[test]
+    fn plasticity_filename_change_requires_known_different_names() {
+        assert!(is_different_plasticity_file("ModelA", "ModelB"));
+        assert!(!is_different_plasticity_file("", "ModelB"));
+        assert!(!is_different_plasticity_file("ModelA", ""));
+        assert!(!is_different_plasticity_file("ModelA", "ModelA"));
+    }
+    #[test]
+    fn incremental_plan_groups_added_changed_unchanged_and_deleted() {
+        let previous = vec![
+            imported_metadata(10, 3),
+            imported_metadata(20, 7),
+            imported_metadata(30, 9),
+        ];
+        let current = vec![
+            import_result(10, 3),
+            import_result(20, 8),
+            import_result(40, 1),
+        ];
+
+        let plan = build_import_incremental_plan(&previous, &current);
+
+        assert_eq!(plan.unchanged, vec![10]);
+        assert_eq!(plan.changed, vec![20]);
+        assert_eq!(plan.added, vec![40]);
+        assert_eq!(plan.deleted, vec![30]);
+        assert_eq!(plan.import_count(), 2);
+    }
+
+    #[test]
+    fn import_actions_can_explicitly_skip_delete_when_no_ids_exist() {
+        let bridge_dir = std::env::temp_dir().join(format!(
+            "pzb-actions-none-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+
+        write_import_subtool_actions(&bridge_dir, "none", &[]).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir.join("results").join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "none
+");
+        assert!(!action_text.contains("delete_ids"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    fn imported_metadata(stable_id: u32, version_id: u32) -> ImportedObjectMetadata {
+        ImportedObjectMetadata {
+            stable_id,
+            version_id,
+            name: format!("PZB_{}_Mesh", stable_id),
+            original_name: "Mesh".to_owned(),
+            goz_path: String::new(),
+            import_order: 0,
+            zbrush_subtool_id: 0,
+        }
+    }
+
+    fn import_result(stable_id: u32, version_id: u32) -> ImportMeshResult {
+        ImportMeshResult {
+            mesh: MeshData {
+                name: "Mesh".to_owned(),
+                positions: Vec::new(),
+                indices: Vec::new(),
+                sizes: Vec::new(),
+            },
+            filename: "Mesh".to_owned(),
+            stable_id,
+            version_id,
+        }
     }
 }
 fn write_ping(

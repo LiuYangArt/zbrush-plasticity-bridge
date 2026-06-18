@@ -1,5 +1,5 @@
 // PlasticityZBrushBridge_Import.txt
-// ZBrush 2022 GoZ import script source. Compile in ZBrush to .zsc for production use.
+// ZBrush 2022 GoZ import script source. Loaded by the ZPlugin button after Rust writes GoZ files.
 
 [IConfig,3.1]
 [IShowActions,0]
@@ -8,8 +8,13 @@
 [VarDef,reportDuration,-1]
 [VarDef,maxObjects,128]
 [VarDef,PZBList(7),""]
+[VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
+[VarDef,rustDllPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,GoZProjectsPath,""]
+[VarDef,GoZBrushPath,""]
 
 [If,PZBImport == 1,
+    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|import_script_start"],0]]
     [RoutineDef,AdjustPath,
         [VarDef,pathStr,""]
         [Loop,999,
@@ -22,10 +27,111 @@
         ]
     ,pathStr]
 
+    [RoutineDef,PZBShowSubToolFolders,
+        [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
+            [If,[IGet,"Preferences:Interface:Show Subtools Folders"] == 0,
+                [IPress,"Preferences:Interface:Show Subtools Folders"]
+            ]
+        ]
+    ]
+
+    [RoutineDef,PZBMoveActiveIntoPlasticity,
+        [VarSet,pzbMoveTargetID,[SubToolGetID]]
+        [VarSet,pzbMoveCount,[SubToolGetCount]]
+        [VarSet,pzbMoveStartFolder,[SubToolGetFolderName]]
+        [VarSet,pzbMoveResult,0]
+        [If,[StrFind,"Plasticity",pzbMoveStartFolder] > -1,
+            [VarSet,pzbMoveResult,1]
+        ,
+            [Loop,pzbMoveCount,
+                [IPress,"Tool:SubTool:MoveUp"]
+                [VarSet,pzbMoveNowFolder,[SubToolGetFolderName]]
+                [If,[StrFind,"Plasticity",pzbMoveNowFolder] > -1,
+                    [VarSet,pzbMoveResult,1]
+                    [LoopExit]
+                ]
+            ]
+            [If,[Val,pzbMoveResult] == 0,
+                [VarSet,pzbMoveIndex,[SubToolLocate,pzbMoveTargetID]]
+                [If,pzbMoveIndex > -1,
+                    [SubToolSelect,pzbMoveIndex]
+                ]
+                [Loop,pzbMoveCount,
+                    [IPress,"Tool:SubTool:MoveDown"]
+                    [VarSet,pzbMoveNowFolder,[SubToolGetFolderName]]
+                    [If,[StrFind,"Plasticity",pzbMoveNowFolder] > -1,
+                        [VarSet,pzbMoveResult,1]
+                        [LoopExit]
+                    ]
+                ]
+            ]
+        ]
+    ,pzbMoveResult]
+
+    [RoutineDef,PZBGetCurrentSubToolName,
+        [VarSet,pzbCurrentSubToolName,[IGetTitle,"Tool:Current Tool",0]]
+        [VarSet,pzbCurrentSubToolName,[FileNameExtract,pzbCurrentSubToolName,2]]
+    ,pzbCurrentSubToolName]
+
+    [RoutineDef,PZBStableIDFromObjectName,
+        [VarSet,pzbStableID,0]
+        [If,[StrFind,"PZB_",pzbObjectName] == 0,
+            [VarSet,pzbStableTail,[StrExtract,pzbObjectName,4,[StrLength,pzbObjectName]]]
+            [VarSet,pzbStableID,[Val,pzbStableTail]]
+        ]
+    ,pzbObjectName,pzbStableID]
+
+    [RoutineDef,PZBNeedsPlasticityFolder,
+        [VarSet,pzbNeedsFolderResult,0]
+        [VarSet,pzbNeedsFolderName,[SubToolGetFolderName]]
+        [If,[StrFind,"Plasticity",pzbNeedsFolderName] == -1,
+            [VarSet,pzbNeedsFolderSubToolName,""]
+            [RoutineCall,PZBGetCurrentSubToolName,pzbNeedsFolderSubToolName]
+            [If,[StrFind,"PZB_",pzbNeedsFolderSubToolName] == 0,
+                [VarSet,pzbNeedsFolderResult,1]
+            ]
+        ]
+    ,pzbNeedsFolderResult]
+
+    [RoutineDef,PZBEnsureActiveInPlasticityFolder,
+        [RoutineCall,PZBShowSubToolFolders]
+        [VarSet,pzbMoveIntoResult,0]
+        [RoutineCall,PZBMoveActiveIntoPlasticity,pzbMoveIntoResult]
+        [If,[Val,pzbMoveIntoResult] == 0,
+            [VarSet,pzbFolderNameResult,[FileExecute,rustDllPath,"pzb_prepare_text_dialog","Plasticity",0]]
+            [IPress,"Tool:SubTool:New Folder"]
+        ]
+    ]
+
+    [RoutineDef,PZBMovePlasticitySubToolsIntoFolder,
+        [If,[IGet,"Transform:Edit"] == 1,
+            [VarSet,pzbFolderOriginalID,[SubToolGetID]]
+            [Loop,maxObjects,
+                [VarSet,pzbFolderMovedThisPass,0]
+                [VarSet,pzbFolderScanCount,[SubToolGetCount]]
+                [Loop,pzbFolderScanCount,
+                    [SubToolSelect,pzbFolderScanIndex]
+                    [VarSet,pzbNeedsFolder,0]
+                    [RoutineCall,PZBNeedsPlasticityFolder,pzbNeedsFolder]
+                    [If,pzbNeedsFolder == 1,
+                        [RoutineCall,PZBEnsureActiveInPlasticityFolder]
+                        [VarSet,pzbFolderMovedThisPass,1]
+                        [LoopExit]
+                    ]
+                ,pzbFolderScanIndex]
+                [If,pzbFolderMovedThisPass == 0,
+                    [LoopExit]
+                ]
+            ]
+            [VarSet,pzbFolderOriginalIndex,[SubToolLocate,pzbFolderOriginalID]]
+            [If,pzbFolderOriginalIndex > -1,
+                [SubToolSelect,pzbFolderOriginalIndex]
+            ]
+        ]
+    ]
+
     [VarSet,publicPath,[FileNameExtract,[FileNameResolvePath,"ZPUBLIC_ZPluginData/"],1]]
     [RoutineCall,AdjustPath,publicPath]
-    [VarDef,GoZProjectsPath,""]
-    [VarDef,GoZBrushPath,""]
 
     [If,[ZBrushInfo,6],
         [If,[StrFind,"Shared",publicPath] > -1,
@@ -58,19 +164,25 @@
     [VarSet,objectlistFile,[StrMerge,GoZBrushPath,"GoZ_ObjectList.txt"]]
     [If,[FileExists,objectlistFile],
         [MemCreateFromFile,PZB_ObjectList_InputMem,objectlistFile]
+        [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|object_list_loaded size=",[MemGetSize,PZB_ObjectList_InputMem]," path=",objectlistFile],0]]
     ,
         [Note,"PlasticityZBrushBridge import failed: GoZ_ObjectList.txt not found.",,3]
         [Exit]
     ]
 
     [VarSet,objectMemIndex,0]
+    [VarSet,pzbImportedCount,0]
     [VarDef,objectLineStr,""]
 
     [If,[MemGetSize,PZB_ObjectList_InputMem],
         [Loop,maxObjects,
             [VarSet,lineBytes,[MemReadString,PZB_ObjectList_InputMem,objectLineStr,objectMemIndex,1]]
+            [VarSet,objectLineLength,[StrLength,objectLineStr]]
+            [If,objectLineLength <= 0,
+                [LoopExit]
+            ]
             [VarDef,objectName,""]
-            [VarSet,objectName,[StrExtract,objectLineStr,[StrLength,gozProjectPath],lineBytes]]
+            [VarSet,objectName,[StrExtract,objectLineStr,[StrLength,gozProjectPath],objectLineLength]]
             [VarDef,objectPath,""]
             [If,[ZBrushInfo,6],
                 [VarSet,objectPath,[StrMerge,"!:",gozProjectPath,objectName,fileExtension]]
@@ -78,29 +190,64 @@
                 [VarSet,objectPath,[StrMerge,gozProjectPath,objectName,fileExtension]]
             ]
 
+            [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|loop object=",objectName," index=",objectMemIndex," len=",objectLineLength," path=",objectPath],0]]
             [If,[FileExists,objectPath],
-                [If,[IGet,"Transform:Edit"] == 1,
-                    [IPress,"Tool:SubTool:Insert"]
-                    [IPress,"PopUp:PolyMesh3D"]
+                [If,[ToolGetSubToolID] == 0,
                     [FileNameSetNext,objectPath]
                     [IPress,"Tool:Import"]
-                ,
-                    [FileNameSetNext,objectPath]
-                    [IPress,"Tool:Import"]
+                    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|imported_as_tool object=",objectName," subtool_id=",[SubToolGetID]],0]]
                     [CanvasClick,10,10,10,20]
                     [IPress,"Transform:Edit"]
+                ,
+                    [VarSet,subtoolName,[IGetTitle,"Tool:ItemInfo"]]
+                    [VarSet,subtoolName,[StrExtract,subtoolName,0,[StrLength,subtoolName]-2]]
+                    [If,[StrFind,"PolyMesh3D",subtoolName] != -1,
+                        [IPress,"Tool:SubTool:Insert"]
+                        [IPress,"PopUp:Cube3D"]
+                    ,
+                        [IPress,"Tool:SubTool:Insert"]
+                        [IPress,"PopUp:PolyMesh3D"]
+                    ]
+                    [FileNameSetNext,objectPath]
+                    [IPress,"Tool:Import"]
+                    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|imported_as_subtool object=",objectName," subtool_id=",[SubToolGetID]],0]]
+                ]
+                [VarSet,pzbImportedCount,pzbImportedCount + 1]
+                [VarSet,pzbObjectName,objectName]
+                [VarSet,pzbStableID,0]
+                [RoutineCall,PZBStableIDFromObjectName,pzbObjectName,pzbStableID]
+                [If,pzbStableID > 0,
+                    [VarSet,pzbRecordResult,[FileExecute,rustDllPath,"pzb_record_imported_subtool",[StrMerge,bridgeDir,"|",pzbStableID,"|",[SubToolGetID]],0]]
                 ]
             ,
                 [Note,[StrMerge,"PlasticityZBrushBridge import failed: missing ",objectPath],,3]
                 [Exit]
             ]
 
-            [VarSet,objectMemIndex,objectMemIndex + lineBytes]
+            [VarSet,objectMemIndex,objectMemIndex + objectLineLength]
+            [VarSet,pzbLineChar,0]
+            [If,objectMemIndex < [MemGetSize,PZB_ObjectList_InputMem],
+                [MemRead,PZB_ObjectList_InputMem,pzbLineChar,2,objectMemIndex]
+                [If,pzbLineChar == 13,
+                    [VarSet,objectMemIndex,objectMemIndex + 1]
+                    [If,objectMemIndex < [MemGetSize,PZB_ObjectList_InputMem],
+                        [MemRead,PZB_ObjectList_InputMem,pzbLineChar,2,objectMemIndex]
+                    ]
+                ]
+                [If,pzbLineChar == 10,
+                    [VarSet,objectMemIndex,objectMemIndex + 1]
+                ]
+            ]
             [If,objectMemIndex >= [MemGetSize,PZB_ObjectList_InputMem],
-                [IPress,"Transform:Fit"]
+                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|loop_exit imported=",pzbImportedCount," index=",objectMemIndex],0]]
                 [LoopExit]
             ]
         ]
+        [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|before_folder imported=",pzbImportedCount],0]]
+        [RoutineCall,PZBMovePlasticitySubToolsIntoFolder]
+        [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|after_folder imported=",pzbImportedCount],0]]
+        [IPress,"Transform:Fit"]
+        [Note,[StrMerge,"Imported ",pzbImportedCount," Plasticity mesh(es)."],,2]
     ,
         [Note,"PlasticityZBrushBridge import failed: empty GoZ_ObjectList.txt.",,3]
     ]

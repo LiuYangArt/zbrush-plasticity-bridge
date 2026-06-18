@@ -10,6 +10,7 @@
 [VarDef,logPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\bridge.log"]
 [VarDef,openLogCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\open_log.cmd"]
 [VarDef,rustDllPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,importScriptPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
 [VarDef,reportDuration,-1]
@@ -109,6 +110,46 @@
     ]
 ]
 
+[RoutineDef,PZBGetCurrentSubToolName,
+    [VarSet,pzbCurrentSubToolName,[IGetTitle,"Tool:Current Tool",0]]
+    [VarSet,pzbCurrentSubToolName,[FileNameExtract,pzbCurrentSubToolName,2]]
+,pzbCurrentSubToolName]
+
+[RoutineDef,PZBIsPlasticitySubTool,
+    [VarSet,pzbIsPlasticityResult,0]
+    [VarSet,pzbIsPlasticityFolder,[SubToolGetFolderName]]
+    [If,[StrFind,"Plasticity",pzbIsPlasticityFolder] > -1,
+        [VarSet,pzbIsPlasticityResult,1]
+    ,
+        [VarSet,pzbIsPlasticityName,""]
+        [RoutineCall,PZBGetCurrentSubToolName,pzbIsPlasticityName]
+        [If,[StrFind,"PZB_",pzbIsPlasticityName] == 0,
+            [VarSet,pzbIsPlasticityResult,1]
+        ]
+    ]
+,pzbIsPlasticityResult]
+
+[RoutineDef,PZBHasPlasticitySubTools,
+    [VarSet,pzbHasPlasticityResult,0]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,pzbHasOriginalID,[SubToolGetID]]
+        [VarSet,pzbHasCount,[SubToolGetCount]]
+        [Loop,pzbHasCount,
+            [SubToolSelect,n]
+            [VarSet,pzbHasThisSubTool,0]
+            [RoutineCall,PZBIsPlasticitySubTool,pzbHasThisSubTool]
+            [If,pzbHasThisSubTool == 1,
+                [VarSet,pzbHasPlasticityResult,1]
+                [LoopExit]
+            ]
+        ,n]
+        [VarSet,pzbHasOriginalIndex,[SubToolLocate,pzbHasOriginalID]]
+        [If,pzbHasOriginalIndex > -1,
+            [SubToolSelect,pzbHasOriginalIndex]
+        ]
+    ]
+,pzbHasPlasticityResult]
+
 [RoutineDef,PZBEnsureActiveInPlasticityFolder,
     [RoutineCall,PZBShowSubToolFolders]
     [VarSet,pzbMoveIntoResult,0]
@@ -118,6 +159,125 @@
         [IPress,"Tool:SubTool:New Folder"]
     ]
 ]
+
+[RoutineDef,PZBLoadImportActionMode,
+    [VarSet,pzbActionMode,0]
+    [VarSet,pzbActionFile,[StrMerge,bridgeDir,"\results\import_subtool_actions.txt"]]
+    [If,[FileExists,pzbActionFile],
+        [MemCreateFromFile,PZB_ActionModeMem,pzbActionFile]
+        [VarDef,pzbActionLine,""]
+        [VarSet,pzbActionLineBytes,[MemReadString,PZB_ActionModeMem,pzbActionLine,0,1]]
+        [If,[StrFind,"delete_ids",pzbActionLine] > -1,
+            [VarSet,pzbActionMode,1]
+        ]
+        [If,[StrFind,"delete_old_plasticity",pzbActionLine] > -1,
+            [VarSet,pzbActionMode,2]
+        ]
+        [MemDelete,PZB_ActionModeMem]
+    ]
+,pzbActionMode]
+
+[RoutineDef,PZBDeleteExistingPlasticitySubTools,
+    [VarSet,pzbDeletedCount,0]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [Loop,maxObjects,
+            [VarSet,pzbDeletedThisPass,0]
+            [VarSet,pzbDeleteScanIndex,0]
+            [VarSet,pzbDeleteScanCount,[SubToolGetCount]]
+            [Loop,pzbDeleteScanCount,
+                [SubToolSelect,pzbDeleteScanIndex]
+                [VarSet,pzbDeleteIsPlasticity,0]
+                [RoutineCall,PZBIsPlasticitySubTool,pzbDeleteIsPlasticity]
+                [If,pzbDeleteIsPlasticity == 1,
+                    [If,[IExists,"Tool:SubTool:Delete"],
+                        [IKeyPress,13,[IPress,"Tool:SubTool:Delete"]]
+                        [VarSet,pzbDeletedCount,[Val,pzbDeletedCount + 1]]
+                        [VarSet,pzbDeletedThisPass,1]
+                    ]
+                    [LoopExit]
+                ]
+                [VarSet,pzbDeleteScanIndex,[Val,pzbDeleteScanIndex + 1]]
+            ]
+            [If,pzbDeletedThisPass == 0,
+                [LoopExit]
+            ]
+        ]
+    ]
+,pzbDeletedCount]
+
+[RoutineDef,PZBDeleteSubToolByID,
+    [VarSet,pzbDeleteResult,0]
+    [VarSet,pzbDeleteIndex,[SubToolLocate,pzbDeleteID]]
+    [If,pzbDeleteIndex > -1,
+        [SubToolSelect,pzbDeleteIndex]
+        [If,[IExists,"Tool:SubTool:Delete"],
+            [IKeyPress,13,[IPress,"Tool:SubTool:Delete"]]
+            [VarSet,pzbDeleteResult,1]
+        ]
+    ]
+,pzbDeleteID,pzbDeleteResult]
+
+[RoutineDef,PZBApplyImportDeleteActions,
+    [VarSet,pzbDeletedCount,0]
+    [If,pzbDeleteMode == 1,
+            [VarSet,pzbActionFile,[StrMerge,bridgeDir,"\results\import_subtool_actions.txt"]]
+            [If,[FileExists,pzbActionFile],
+                [MemCreateFromFile,PZB_DeleteActionsMem,pzbActionFile]
+                [VarSet,pzbDeleteMemIndex,0]
+                [VarDef,pzbDeleteLine,""]
+                [VarSet,pzbDeleteResult,0]
+                [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
+                [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + pzbDeleteLineBytes]]
+                [Loop,maxObjects,
+                    [If,pzbDeleteMemIndex >= [MemGetSize,PZB_DeleteActionsMem],
+                        [LoopExit]
+                    ]
+                    [VarSet,pzbDeleteLineBytes,[MemReadString,PZB_DeleteActionsMem,pzbDeleteLine,pzbDeleteMemIndex,1]]
+                    [VarSet,pzbDeleteID,[Val,pzbDeleteLine]]
+                    [If,pzbDeleteID > 0,
+                        [RoutineCall,PZBDeleteSubToolByID,pzbDeleteID,pzbDeleteResult]
+                        [VarSet,pzbDeletedCount,[Val,pzbDeletedCount + pzbDeleteResult]]
+                    ]
+                    [VarSet,pzbDeleteMemIndex,[Val,pzbDeleteMemIndex + pzbDeleteLineBytes]]
+                ]
+                [MemDelete,PZB_DeleteActionsMem]
+            ]
+        ]
+,pzbDeleteMode,pzbDeletedCount]
+
+[RoutineDef,PZBStableIDFromObjectName,
+    [VarSet,pzbStableID,0]
+    [If,[StrFind,"PZB_",pzbObjectName] == 0,
+        [VarSet,pzbStableTail,[StrExtract,pzbObjectName,4,[StrLength,pzbObjectName]]]
+        [VarSet,pzbStableID,[Val,pzbStableTail]]
+    ]
+,pzbObjectName,pzbStableID]
+
+[RoutineDef,PZBCollectStableIDs,
+    [VarSet,pzbStableIDsText,""]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,pzbCollectOriginalID,[SubToolGetID]]
+        [VarSet,pzbCollectCount,[SubToolGetCount]]
+        [Loop,pzbCollectCount,
+            [SubToolSelect,pzbCollectIndex]
+            [VarSet,pzbCollectName,""]
+            [RoutineCall,PZBGetCurrentSubToolName,pzbCollectName]
+            [VarSet,pzbCollectStableID,0]
+            [RoutineCall,PZBStableIDFromObjectName,pzbCollectName,pzbCollectStableID]
+            [If,pzbCollectStableID > 0,
+                [If,[StrLength,pzbStableIDsText] > 0,
+                    [VarSet,pzbStableIDsText,[StrMerge,pzbStableIDsText,",",pzbCollectStableID]]
+                ,
+                    [VarSet,pzbStableIDsText,pzbCollectStableID]
+                ]
+            ]
+        ,pzbCollectIndex]
+        [VarSet,pzbCollectOriginalIndex,[SubToolLocate,pzbCollectOriginalID]]
+        [If,pzbCollectOriginalIndex > -1,
+            [SubToolSelect,pzbCollectOriginalIndex]
+        ]
+    ]
+,pzbStableIDsText]
 
 [RoutineDef,PZBImportGoZ,
     [RoutineCall,PZBResolveGoZPaths]
@@ -144,6 +304,7 @@
     [If,[MemGetSize,PZB_ObjectList_InputMem],
         [Loop,maxObjects,
             [VarSet,lineBytes,[MemReadString,PZB_ObjectList_InputMem,objectLineStr,objectMemIndex,1]]
+            [VarSet,lineBytes,[StrLength,objectLineStr]]
             [VarDef,objectName,""]
             [VarSet,objectName,[StrExtract,objectLineStr,[StrLength,gozProjectPath],lineBytes]]
             [VarDef,objectPath,""]
@@ -165,13 +326,33 @@
                     [CanvasClick,10,10,10,20]
                     [IPress,"Transform:Edit"]
                 ]
-                [RoutineCall,PZBEnsureActiveInPlasticityFolder]
+                [VarSet,pzbObjectName,objectName]
+                [RoutineCall,PZBStableIDFromObjectName,pzbObjectName,pzbStableID]
+                [If,pzbStableID > 0,
+                    [VarSet,pzbRecordResult,[FileExecute,rustDllPath,"pzb_record_imported_subtool",[StrMerge,bridgeDir,"|",pzbStableID,"|",[SubToolGetID]],0]]
+                    [If,pzbRecordResult < 1,
+                        [Note,[StrMerge,"Import warning: record SubTool ID failed for ",objectName," (stable_id=",pzbStableID," SubToolGetID=",[SubToolGetID],"). Continuing."],,3]
+                    ]
+                ]
             ,
                 [Note,[StrMerge,"Plasticity import failed: missing ",objectPath],,3]
                 [Exit]
             ]
 
             [VarSet,objectMemIndex,objectMemIndex + lineBytes]
+            [VarSet,pzbLineChar,0]
+            [If,objectMemIndex < [MemGetSize,PZB_ObjectList_InputMem],
+                [MemRead,PZB_ObjectList_InputMem,pzbLineChar,2,objectMemIndex]
+                [If,pzbLineChar == 13,
+                    [VarSet,objectMemIndex,objectMemIndex + 1]
+                    [If,objectMemIndex < [MemGetSize,PZB_ObjectList_InputMem],
+                        [MemRead,PZB_ObjectList_InputMem,pzbLineChar,2,objectMemIndex]
+                    ]
+                ]
+                [If,pzbLineChar == 10,
+                    [VarSet,objectMemIndex,objectMemIndex + 1]
+                ]
+            ]
             [If,objectMemIndex >= [MemGetSize,PZB_ObjectList_InputMem],
                 [IPress,"Transform:Fit"]
                 [Note,"Imported Plasticity mesh.",,2]
@@ -197,29 +378,40 @@
         [VarSet,importOriginalID,[SubToolGetID]]
         [VarSet,importOriginalFolder,[SubToolGetFolderName]]
     ]
+    [VarSet,hasPlasticitySubTools,0]
+    [RoutineCall,PZBHasPlasticitySubTools,hasPlasticitySubTools]
+    [VarSet,zbrushStableIDs,""]
+    [RoutineCall,PZBCollectStableIDs,zbrushStableIDs]
     [VarSet,importStart,[ZBrushInfo,2]]
-    [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality],0]]
+    [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs],0]]
     [VarSet,importAfterCall,[ZBrushInfo,2]]
     [VarSet,importDelta,[Val,importAfterCall - importStart]]
+    [VarSet,importDeleteMode,0]
+    [RoutineCall,PZBLoadImportActionMode,importDeleteMode]
+    [VarSet,importDeletedCount,0]
     [If,importResult > 0,
-        [RoutineCall,PZBImportGoZ]
-        [If,importOriginalID > -1,
-            [If,[StrFind,"Plasticity",importOriginalFolder] == -1,
-                [VarSet,importFinalID,[SubToolGetID]]
-                [VarSet,importOriginalIndex,[SubToolLocate,importOriginalID]]
-                [If,importOriginalIndex > -1,
-                    [SubToolSelect,importOriginalIndex]
-                    [RoutineCall,PZBMoveActiveOutOfPlasticity]
-                ]
-                [VarSet,importFinalIndex,[SubToolLocate,importFinalID]]
-                [If,importFinalIndex > -1,
-                    [SubToolSelect,importFinalIndex]
-                ]
-            ]
+        [If,importDeleteMode == 2,
+            [RoutineCall,PZBDeleteExistingPlasticitySubTools,importDeletedCount]
         ]
-        [Note,[StrMerge,"Imported ",importResult," Plasticity mesh(es) via Rust DLL delta=",importDelta,"s"],,2]
+        [If,importDeleteMode == 1,
+            [RoutineCall,PZBApplyImportDeleteActions,importDeleteMode,importDeletedCount]
+        ]
+        [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|main_before_zscript_load importResult=",importResult," script=",importScriptPath],0]]
+        [FileNameSetNext,importScriptPath]
+        [IPress,"ZScript:Load"]
     ,
-        [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
+        [If,importResult == 0,
+            [If,importDeleteMode == 1,
+                [RoutineCall,PZBApplyImportDeleteActions,importDeleteMode,importDeletedCount]
+            ]
+            [If,importDeletedCount > 0,
+                [Note,[StrMerge,"Removed ",importDeletedCount," deleted Plasticity mesh(es) delta=",importDelta,"s"],,2]
+            ,
+                [Note,[StrMerge,"No changed Plasticity meshes delta=",importDelta,"s"],,2]
+            ]
+        ,
+            [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
+        ]
     ]
 ,0,260]
 [PD]

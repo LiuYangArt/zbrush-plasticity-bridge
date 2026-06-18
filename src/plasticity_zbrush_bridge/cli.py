@@ -356,14 +356,17 @@ def _read_goz_object_bases(path: Path) -> list[Path]:
 
 
 def _default_import_script() -> Path:
-    zsc = Path(__file__).resolve().parents[2] / "zbrush" / "PlasticityZBrushBridge_Import.zsc"
-    if not zsc.exists():
-        raise FileNotFoundError(
-            "Compiled ZBrush import script not found. "
-            f"Expected {zsc}. Generate it in ZBrush from zbrush/PlasticityZBrushBridge_Import.txt "
-            "or pass --script with a verified import script path."
-        )
-    return zsc
+    zbrush_dir = Path(__file__).resolve().parents[2] / "zbrush"
+    txt = zbrush_dir / "PlasticityZBrushBridge_Import.txt"
+    zsc = zbrush_dir / "PlasticityZBrushBridge_Import.zsc"
+    if txt.exists():
+        return txt
+    if zsc.exists():
+        return zsc
+    raise FileNotFoundError(
+        "ZBrush import script not found. "
+        f"Expected {txt} or {zsc}; pass --script with a verified import script path."
+    )
 
 
 def _launch_zbrush(zbrush_exe: Path, script: Path) -> None:
