@@ -94,3 +94,30 @@ ZScript 控件的 `width` / `height` 参数不会自动保证 palette 内换行�
 
 用户再次截图确认 UI 几乎没变化。对比源码与安装目录后发现：`zbrush/PlasticityZBrushBridge.txt` 已经改成 Refacet 子面板和 `.9` 比例宽度，但 `C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge.txt` 仍是旧版 `260` 固定宽度和长标签。修复方式是重新运行 `install-zplugin`，并用 `rg` 校验安装文件不再包含旧控件名和 `,0,260]`。
 
+### 2026-06-18 Refacet Current ZScript error
+
+#### Symptom
+
+点击 `Refacet:Current` 弹出 `ZScript Note: Insufficient inputs`，错误位置为 `[StrMerge,pzbCurrentStableID]`。
+
+#### Root cause
+
+`StrMerge` 至少需要两个输入；这里只是把当前 stable ID 写入 refacet ID 字符串，单参数 `StrMerge` 会在 ZScript 层直接报错，尚未进入 DLL。
+
+#### Fix
+
+把 `[VarSet,pzbRefacetIDs,[StrMerge,pzbCurrentStableID]]` 改为 `[VarSet,pzbRefacetIDs,pzbCurrentStableID]`。同时把 `Facet` 控件改名为 `Facet Type`，文案对齐 Plasticity Blender gamedev 插件的 `Tri / Quad / Ngon`。
+
+#### Regression coverage
+
+新增 Rust 单测 `parse_refacet_input_matches_blender_gamedev_order`，锁定 ZScript 传入 DLL 的 refacet 参数顺序与 gamedev 插件一致：`max_sides, relative_to_bbox, curve_chord_tolerance, curve_chord_angle, surface_plane_tolerance, surface_plane_angle, match_topology, plane_angle, min_width, max_width, curve_chord_max, shape`。
+
+### 2026-06-18 Refacet parameter order alignment
+
+#### Change
+
+Refacet UI order now follows Plasticity Blender gamedev: `Facet Type`, `Density`, `Tolerance`, `Angle`, then advanced values: `Min Width`, `Max Width`, `Edge Chord Tolerance`, `Edge Angle Tolerance`, `Face Plane Tolerance`, `Face Angle Tolerance`, `Plane Angle`, `Relative to BBox`, `Match Topology`, `Convex Ngons Only`, `Curve Max Length`.
+
+#### Note
+
+ZScript has no native Blender-style enum buttons here, so `Facet Type` remains a 1/2/3 slider: `1 Tri`, `2 Quad`, `3 Ngon`.

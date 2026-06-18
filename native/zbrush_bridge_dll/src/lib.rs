@@ -2132,8 +2132,8 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 mod tests {
     use super::{
         build_import_incremental_plan, is_different_plasticity_file, owned_goz_file_stem,
-        sanitize_zbrush_subtool_name, write_import_object_list, write_import_subtool_actions,
-        ImportMeshResult, ImportedObjectMetadata, MeshData,
+        parse_refacet_input, sanitize_zbrush_subtool_name, write_import_object_list,
+        write_import_subtool_actions, ImportMeshResult, ImportedObjectMetadata, MeshData,
     };
 
     #[test]
@@ -2158,6 +2158,32 @@ mod tests {
         assert!(!is_different_plasticity_file("ModelA", ""));
         assert!(!is_different_plasticity_file("ModelA", "ModelA"));
     }
+    #[test]
+    fn parse_refacet_input_matches_blender_gamedev_order() {
+        let raw = std::ffi::CString::new(
+            "C:/Bridge|localhost:8980|56,58|4|1|0.02|0.45|0.03|0.55|0|0.1|0.2|1.5|0.8|20502",
+        )
+        .unwrap();
+
+        let (bridge_dir, server, ids, options) = parse_refacet_input(raw.as_ptr());
+
+        assert_eq!(bridge_dir, std::path::PathBuf::from("C:/Bridge"));
+        assert_eq!(server, "localhost:8980");
+        assert_eq!(ids, vec![56, 58]);
+        assert_eq!(options.max_sides, 4);
+        assert!(options.relative_to_bbox);
+        assert_eq!(options.curve_chord_tolerance, 0.02);
+        assert_eq!(options.curve_chord_angle, 0.45);
+        assert_eq!(options.surface_plane_tolerance, 0.03);
+        assert_eq!(options.surface_plane_angle, 0.55);
+        assert!(!options.match_topology);
+        assert_eq!(options.plane_angle, 0.1);
+        assert_eq!(options.min_width, 0.2);
+        assert_eq!(options.max_width, 1.5);
+        assert_eq!(options.curve_chord_max, 0.8);
+        assert_eq!(options.shape, 20502);
+    }
+
     #[test]
     fn incremental_plan_groups_added_changed_unchanged_and_deleted() {
         let previous = vec![
