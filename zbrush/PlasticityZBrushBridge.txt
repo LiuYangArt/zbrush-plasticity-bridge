@@ -165,6 +165,26 @@
 ,0,260]
 [PD]
 
+[IButton,"ZPlugin:Plasticity Bridge:Create Plasticity Folder","Test auto-creating a ZBrush 2022 SubTool folder named Plasticity.",
+    [If,[IGet,"Transform:Edit"] == 1,
+        [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
+            [If,[IGet,"Preferences:Interface:Show Subtools Folders"] == 0,
+                [IPress,"Preferences:Interface:Show Subtools Folders"]
+            ]
+        ]
+        [VarSet,beforeFolderCount,[SubToolGetCount]]
+        [VarSet,folderNameResult,[FileExecute,rustDllPath,"pzb_prepare_text_dialog","Plasticity",0]]
+        [IPress,"Tool:SubTool:New Folder"]
+        [VarSet,afterFolderCount,[SubToolGetCount]]
+        [VarSet,folderIndex,[SubToolGetFolderIndex]]
+        [VarSet,folderName,[SubToolGetFolderName]]
+        [VarSet,folderStatus,[SubToolGetStatus]]
+        [Note,[StrMerge,"Create folder pressed. count ",beforeFolderCount," -> ",afterFolderCount," folderIndex=",folderIndex," folderName=",folderName," status=",folderStatus],,4]
+    ,
+        [Note,"No editable Tool. Import or select a Tool first.",,3]
+    ]
+,0,260]
+[PD]
 [IButton,"ZPlugin:Plasticity Bridge:Open Log","Open bridge.log",
     [ShellExecute,openLogCmd]
 ,0,260]

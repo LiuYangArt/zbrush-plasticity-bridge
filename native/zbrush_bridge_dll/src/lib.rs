@@ -5,8 +5,27 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::raw::{c_char, c_double, c_float};
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tungstenite::{connect, Message};
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_RETURN, VK_V,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, SendMessageW, SetForegroundWindow, SetWindowTextW,
+};
+
+const BM_CLICK: u32 = 0x00F5;
+const WM_COMMAND: u32 = 0x0111;
+const IDOK: usize = 1;
+const CF_UNICODETEXT: u32 = 13;
 
 const MESSAGE_ADD_1: u32 = 1;
 const MESSAGE_UPDATE_1: u32 = 2;
@@ -108,6 +127,19 @@ pub extern "C" fn pzb_ping(
 }
 
 #[no_mangle]
+pub extern "C" fn pzb_prepare_text_dialog(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    match std::panic::catch_unwind(|| prepare_text_dialog(optional_text_input)) {
+        Ok(Ok(())) => 1.0,
+        Ok(Err(_)) => -1.0,
+        Err(_) => -2.0,
+    }
+}
+#[no_mangle]
 pub extern "C" fn pzb_send_to_plasticity(
     optional_text_input: *const c_char,
     _optional_number_input: c_double,
@@ -150,6 +182,192 @@ pub extern "C" fn pzb_import_from_plasticity(
         }
         Err(_) => -2.0,
     }
+}
+
+fn prepare_text_dialog(ptr: *const c_char) -> Result<(), Box<dyn std::error::Error>> {
+    let text = read_c_string(ptr).unwrap_or_else(|| "Plasticity".to_owned());
+    let text = if text.trim().is_empty() {
+        "Plasticity".to_owned()
+    } else {
+        text.trim().to_owned()
+    };
+    thread::spawn(move || auto_submit_next_zbrush_dialog(text));
+    Ok(())
+}
+
+fn auto_submit_next_zbrush_dialog(text: String) {
+    let process_id = unsafe { GetCurrentProcessId() };
+    for _ in 0..80 {
+        thread::sleep(Duration::from_millis(50));
+        if let Some(hwnd) = find_owned_popup_window(process_id) {
+            if submit_folder_title_dialog(hwnd, &text) {
+                return;
+            }
+        }
+    }
+}
+
+fn find_owned_popup_window(process_id: u32) -> Option<HWND> {
+    let mut search = WindowSearch {
+        process_id,
+        hwnd: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumWindows(
+            Some(enum_owned_popup_windows),
+            &mut search as *mut WindowSearch as LPARAM,
+        );
+    }
+    if search.hwnd.is_null() {
+        None
+    } else {
+        Some(search.hwnd)
+    }
+}
+
+struct WindowSearch {
+    process_id: u32,
+    hwnd: HWND,
+}
+
+unsafe extern "system" fn enum_owned_popup_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam as *mut WindowSearch);
+    if IsWindowVisible(hwnd) == 0 {
+        return TRUE;
+    }
+
+    let mut window_process_id = 0_u32;
+    GetWindowThreadProcessId(hwnd, &mut window_process_id);
+    if window_process_id != search.process_id {
+        return TRUE;
+    }
+
+    let title = window_title(hwnd);
+    if title.contains("Please enter Folder title") || window_has_folder_title_edit(hwnd) {
+        search.hwnd = hwnd;
+        return 0;
+    }
+
+    TRUE
+}
+
+fn window_has_folder_title_edit(hwnd: HWND) -> bool {
+    let controls = find_folder_title_controls(hwnd);
+    !controls.edit.is_null()
+}
+
+fn submit_folder_title_dialog(hwnd: HWND, text: &str) -> bool {
+    let controls = find_folder_title_controls(hwnd);
+    if controls.edit.is_null() || set_clipboard_text(text).is_err() {
+        return false;
+    }
+    unsafe {
+        SetForegroundWindow(hwnd);
+        SetWindowTextW(controls.edit, wide_text("").as_ptr());
+        thread::sleep(Duration::from_millis(100));
+        send_ctrl_v();
+        thread::sleep(Duration::from_millis(300));
+        if !controls.ok_button.is_null() {
+            SendMessageW(controls.ok_button, BM_CLICK, 0, 0);
+        }
+        SendMessageW(hwnd, WM_COMMAND, IDOK, 0);
+        keybd_event(VK_RETURN as u8, 0, 0, 0);
+        keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+    true
+}
+
+fn find_folder_title_controls(hwnd: HWND) -> ChildSearch {
+    let mut search = ChildSearch {
+        edit: std::ptr::null_mut(),
+        ok_button: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumChildWindows(
+            hwnd,
+            Some(enum_folder_title_children),
+            &mut search as *mut ChildSearch as LPARAM,
+        );
+    }
+    search
+}
+
+struct ChildSearch {
+    edit: HWND,
+    ok_button: HWND,
+}
+
+unsafe extern "system" fn enum_folder_title_children(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam as *mut ChildSearch);
+    let class_name = window_class_name(hwnd);
+    let title = window_title(hwnd);
+    if class_name.contains("Edit") {
+        search.edit = hwnd;
+    }
+    if class_name.contains("Button") && title == "OK" {
+        search.ok_button = hwnd;
+    }
+    TRUE
+}
+
+fn send_ctrl_v() {
+    unsafe {
+        keybd_event(VK_CONTROL as u8, 0, 0, 0);
+        keybd_event(VK_V as u8, 0, 0, 0);
+        keybd_event(VK_V as u8, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_CONTROL as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+fn wide_text(text: &str) -> Vec<u16> {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    wide
+}
+
+fn set_clipboard_text(text: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let wide = wide_text(text);
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("Failed to open clipboard".into());
+        }
+        EmptyClipboard();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if handle.is_null() {
+            CloseClipboard();
+            return Err("Failed to allocate clipboard memory".into());
+        }
+        let locked = GlobalLock(handle) as *mut u16;
+        if locked.is_null() {
+            CloseClipboard();
+            return Err("Failed to lock clipboard memory".into());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), locked, wide.len());
+        GlobalUnlock(handle);
+        if SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+            CloseClipboard();
+            return Err("Failed to set clipboard data".into());
+        }
+        CloseClipboard();
+    }
+    Ok(())
+}
+
+unsafe fn window_class_name(hwnd: HWND) -> String {
+    let mut buffer = vec![0_u16; 256];
+    let copied = GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+    String::from_utf16_lossy(&buffer[..copied as usize])
+}
+
+unsafe fn window_title(hwnd: HWND) -> String {
+    let length = GetWindowTextLengthW(hwnd);
+    if length <= 0 {
+        return String::new();
+    }
+    let mut buffer = vec![0_u16; length as usize + 1];
+    let copied = GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+    String::from_utf16_lossy(&buffer[..copied as usize])
 }
 
 fn send_to_plasticity(

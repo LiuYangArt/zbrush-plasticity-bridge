@@ -100,21 +100,22 @@ The object list contains one base path per line.
 
 ## Folder / Incremental Update Scope
 
-Do not include SubTool folder management in the first Rust import pass.
+SubTool folder creation has now been validated in ZBrush 2022 as a separate step.
 
-Reason:
+Validated behavior:
 
-- GoZ artifact generation is deterministic and testable.
-- ZBrush SubTool folder commands need separate ZBrush 2022 validation.
-- ZBrush does not expose a stable external id for a SubTool through this bridge yet.
+- ZScript still calls the official `Tool:SubTool:New Folder` button.
+- That button always opens ZBrush's folder title dialog; no direct ZScript folder-name parameter has been found.
+- The Rust DLL export `pzb_prepare_text_dialog` works around the dialog by preparing the title, waiting for the ZBrush-owned popup, filling `Plasticity`, and confirming it.
+- Manual validation: clicking `Create Plasticity Folder` creates a SubTool folder named `Plasticity` without user input.
 
-Future folder behavior should be implemented in ZScript after the Rust import is stable:
+Current scope remains conservative:
 
-1. create or locate `Plasticity` SubTool folder
-2. optionally clear its contents
-3. import all current GoZ objects into that folder
+1. keep the folder creation path as a temporary explicit test button
+2. next validate whether newly imported GoZ SubTools land inside the current/new folder
+3. only then fold folder creation into `PZBImportGoZ`
 
-True incremental update should be treated as a later feature. It needs per-object metadata and a reliable way to map Plasticity stable ids to existing ZBrush SubTools.
+True incremental update is still later. It needs per-object metadata and a reliable way to map Plasticity stable ids to existing ZBrush SubTools.
 
 ## Direct Mesh Construction
 
