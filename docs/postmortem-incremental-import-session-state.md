@@ -151,3 +151,61 @@ cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
 
 Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, change one Plasticity object and delete one Plasticity object, then import. The changed object should have one ZBrush SubTool, and the deleted object should be gone.
 
+
+## Follow-up: delete actions can stall inside the ZPlugin button callback
+
+### Symptom
+
+Second import flickered between two SubTools and never reached the replacement import script. The Rust log ended after writing the incremental GoZ object list, with no later `main_before_zscript_load` trace.
+
+### Root Cause
+
+The ZPlugin button callback still executed changed/deleted SubTool removal before loading the standalone import script. ZBrush 2022 can fail to reduce the SubTool count while this callback is deleting and scanning SubTools, so the loop keeps selecting the same remaining SubTools and never reaches `ZScript:Load`.
+
+### Fix
+
+The button callback no longer deletes SubTools. It only calls Rust, reads the action mode, and loads `PlasticityZBrushBridge_Import.txt` whenever there are imports or delete actions. The standalone import script now applies `delete_old_plasticity` / `delete_stable_ids` before GoZ import, logs every delete match, and exits a delete loop if `SubToolGetCount` does not decrease.
+
+### Verification
+
+Run:
+
+```powershell
+cargo test --manifest-path native/zbrush_bridge_dll/Cargo.toml
+cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
+.\.venv\Scripts\python -m compileall -q src
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+```
+
+Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, then run an incremental import with changed and deleted Plasticity objects. The log should contain `main_before_zscript_load`, `delete_actions`, and `delete_stable` traces before import traces.
+
+## Follow-up: ZBrush delete confirmation was not accepted
+
+### Symptom
+
+Incremental import produced the correct Rust plan, but changed or deleted Plasticity objects still remained as old ZBrush SubTools. `bridge.log` showed `delete_stable_failed_no_count_change` after matching the expected `PZB_<stable_id>_` SubTool.
+
+### Root Cause
+
+`Tool:SubTool:Delete` opens a ZBrush confirmation dialog. The old ZScript used `[IKeyPress,13,[IPress,"Tool:SubTool:Delete"]]`, but Enter did not reliably accept the confirmation, so `SubToolGetCount` did not decrease.
+
+### Fix
+
+Use ZScript's native confirmation shortcut: `[IKeyPress,'3',[IPress,"Tool:SubTool:Delete"]]`. For this delete dialog, key `3` chooses `Always OK`, removing the dialog for the current ZBrush session and avoiding Ryan's Tools or Win32 dialog automation.
+
+### Verification
+
+Run:
+
+```powershell
+cargo fmt --manifest-path native/zbrush_bridge_dll/Cargo.toml --check
+cargo test --manifest-path native/zbrush_bridge_dll/Cargo.toml
+cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
+.\.venv\Scripts\python -m compileall -q src
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+```
+
+Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, change one Plasticity object and delete one Plasticity object, then import. The log should no longer contain `delete_stable_failed_no_count_change`, and stale SubTools should be gone.
+
