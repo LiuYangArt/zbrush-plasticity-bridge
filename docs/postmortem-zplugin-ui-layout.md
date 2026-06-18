@@ -149,3 +149,17 @@ ZBrush 2022 对插件子面板里的自定义 Refacet `ISlider` 在按钮执行�
 #### Fix
 
 为全部 Refacet 参数增加 `VarDef` 状态变量，slider/switch 回调负责更新变量；`PZBBuildRefacetArgs` 只读取变量，不再 `IGet` Refacet 自定义控件。
+
+### 2026-06-18 Refacet StrMerge argument limit
+
+#### Symptom
+
+`Refacet Current` 仍在 ZScript 层报错：`Incorrect type of variable input/output`，错误点落在构造 Refacet 参数的 `[StrMerge,...]`，尚未进入 DLL。
+
+#### Root cause
+
+ZScript `StrMerge` 最多只支持 12 个字符串输入；Refacet 参数一次性拼接了 bridge dir、server、stable IDs 和全部 mesh 参数，超过命令输入上限。
+
+#### Fix
+
+把 Refacet 参数构造拆成多次 bounded `StrMerge` append，每次输入数不超过 ZScript 2022 命令限制。实机报错截图还显示安装目录仍是旧版，因此修复后必须重新运行 `install-zplugin` 并 reload 安装目录的 `.txt`。

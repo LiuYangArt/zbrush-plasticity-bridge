@@ -264,7 +264,11 @@
     [If,pzbRefacetUseCurveLen > 0,
         [VarSet,pzbRefacetCurveMax,pzbRefacetCurveLenValue]
     ]
-    [VarSet,pzbRefacetArgs,[StrMerge,bridgeDir,"|",server,"|",pzbRefacetIDs,"|",pzbRefacetMaxSides,"|",pzbRefacetRelBBoxValue,"|",pzbRefacetEdgeChordValue,"|",pzbRefacetEdgeAngleValue,"|",pzbRefacetFacePlaneValue,"|",pzbRefacetFaceAngleValue,"|",pzbRefacetMatchTopoValue,"|",pzbRefacetPlaneAngle,"|",pzbRefacetMinWidth,"|",pzbRefacetMaxWidth,"|",pzbRefacetCurveMax,"|",pzbRefacetShape]]
+    [VarSet,pzbRefacetArgs,[StrMerge,bridgeDir,"|",server,"|",pzbRefacetIDs,"|",pzbRefacetMaxSides]]
+    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetRelBBoxValue,"|",pzbRefacetEdgeChordValue,"|",pzbRefacetEdgeAngleValue]]
+    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetFacePlaneValue,"|",pzbRefacetFaceAngleValue,"|",pzbRefacetMatchTopoValue]]
+    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetPlaneAngle,"|",pzbRefacetMinWidth,"|",pzbRefacetMaxWidth]]
+    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetCurveMax,"|",pzbRefacetShape]]
 ,pzbRefacetIDs,pzbRefacetArgs]
 
 [RoutineDef,PZBRunRefacet,
