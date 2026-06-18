@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, TypeVar
 
-from .axis_conversion import plasticity_to_zbrush_mesh, zbrush_to_plasticity_mesh
+from .axis_conversion import plasticity_to_zbrush_mesh, zbrush_obj_export_to_plasticity_mesh
 from .metadata import BridgeMetadata, load_metadata, save_metadata
 from .obj_io import read_obj, write_obj
 from .plasticity_protocol import PlasticityClient, RefacetOptions, run
@@ -92,7 +92,7 @@ def helper_send_to_plasticity(bridge_dir: Path, server: str, obj_path: Path | No
     source = obj_path or (bridge_dir / "zbrush_to_plasticity.obj")
     metadata_path = bridge_dir / "bridge_metadata.json"
     metadata = load_metadata(metadata_path)
-    mesh = zbrush_to_plasticity_mesh(read_obj(source))
+    mesh = zbrush_obj_export_to_plasticity_mesh(read_obj(source))
     stable_id, version_id = put_mesh(server, mesh, metadata.plasticity_filename or "ZBrush", metadata.plasticity_stable_id)
     metadata.plasticity_filename = metadata.plasticity_filename or "ZBrush"
     metadata.plasticity_stable_id = stable_id

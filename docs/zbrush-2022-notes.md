@@ -8,6 +8,9 @@
 - `ISlider`
 - `ISwitch`
 - `IGet`
+- `IGetMin`
+- `ISet`
+- `IExists`
 - `IEnable`
 - `IPress`
 - `IKeyPress`

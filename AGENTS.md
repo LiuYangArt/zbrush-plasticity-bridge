@@ -48,7 +48,8 @@ python -m venv .venv
 - ZScript 必须兼容 ZBrush 2022，避免使用新版本未知命令。
 - 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
 - UI 重叠/布局问题记录在 `docs/postmortem-zplugin-ui-layout.md`。
-- zscript command list: @docs/ZScriptCommandsList.txt
+- zScript command list: @docs\zbrush-examples\ZScriptCommandsList.txt
+- zPluginExample: @docs\zbrush-examples\ZPluginExample.txt
 - 官方文档： https://help.maxon.net/zbr/en-us/Content/html/user-guide/customizing-zbrush/zscripting/command-reference/command-reference.html
 
 ## 参考项目
@@ -64,3 +65,7 @@ D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\extensions\user_default\gob
 
 - Zbrush 安装路径
 C:\Program Files\Pixologic\ZBrush 2022
+
+- ZBrush Plugin 开发参考
+https://crudo.dev/docs/zbrush/zbrush-plugin-development/
+https://help.maxon.net/zbr/en-us/Content/html/user-guide/customizing-zbrush/zscripting/interfaces/zplugin-interface/zplugin-interface.html

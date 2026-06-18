@@ -9,8 +9,17 @@ def plasticity_to_zbrush_mesh(mesh: MeshData) -> MeshData:
 
 
 def zbrush_to_plasticity_mesh(mesh: MeshData) -> MeshData:
-    """Convert ZBrush display-space mesh coordinates back to Plasticity Z-up without mirroring."""
+    """Convert ZBrush GoZ/display-space coordinates back to Plasticity Z-up without mirroring."""
     return _map_positions(mesh, _zbrush_to_plasticity)
+
+
+def zbrush_obj_export_to_plasticity_mesh(mesh: MeshData) -> MeshData:
+    """Convert ZBrush OBJ export coordinates to Plasticity Z-up without mirroring.
+
+    ZBrush OBJ export uses the opposite visual-up sign from the GoZ/display-space
+    coordinates calibrated for Plasticity -> ZBrush import.
+    """
+    return _map_positions(mesh, _zbrush_obj_export_to_plasticity)
 
 
 def _map_positions(mesh: MeshData, convert) -> MeshData:
@@ -33,5 +42,10 @@ def _plasticity_to_zbrush(x: float, y: float, z: float) -> tuple[float, float, f
 
 
 def _zbrush_to_plasticity(x: float, y: float, z: float) -> tuple[float, float, float]:
-    """Inverse of _plasticity_to_zbrush."""
+    """Inverse of _plasticity_to_zbrush for GoZ/display-space coordinates."""
     return x, z, -y
+
+
+def _zbrush_obj_export_to_plasticity(x: float, y: float, z: float) -> tuple[float, float, float]:
+    """Map ZBrush OBJ +Y visual up to Plasticity +Z while preserving handedness."""
+    return x, -z, y

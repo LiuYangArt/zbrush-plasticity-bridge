@@ -13,6 +13,9 @@ from .obj_io import MeshData
 
 MAX_SIZE = 2**32 - 1
 KIND_MESH = 0
+KIND_SUBD = 1
+SUBD_MERGE_PATCHES = 1 << 9
+DEFAULT_PUT_OPTIONS = KIND_SUBD | SUBD_MERGE_PATCHES
 OBJECT_SOLID = 0
 OBJECT_SHEET = 1
 
@@ -128,18 +131,32 @@ class PlasticityClient:
         return self._decode_refacet_result(response)
 
     async def _put_some(self, ws: Any, mesh: MeshData, filename: str, existing_stable_id: int) -> None:
+        vertex_count = len(mesh.positions) // 3
+        face_count = len(mesh.sizes)
+        index_count = len(mesh.indices)
         msg = _str(filename)
         msg += struct.pack("<I", 0)  # groups
         msg += struct.pack("<I", 1)  # items
         msg += _str("zbrush-current-tool")
         msg += _str(mesh.name)
         msg += _str("")
-        msg += struct.pack("<IQ", existing_stable_id, KIND_MESH)
-        msg += struct.pack("<I", len(mesh.positions) // 3)
+        msg += struct.pack("<IQ", existing_stable_id, DEFAULT_PUT_OPTIONS)
+        msg += struct.pack("<I", vertex_count)
         msg += struct.pack(f"<{len(mesh.positions)}f", *mesh.positions)
-        msg += struct.pack("<II", len(mesh.sizes), len(mesh.indices))
-        msg += struct.pack(f"<{len(mesh.indices)}I", *mesh.indices)
-        msg += struct.pack(f"<{len(mesh.sizes)}I", *mesh.sizes)
+        msg += struct.pack("<II", face_count, index_count)
+        msg += struct.pack(f"<{index_count}I", *mesh.indices)
+        msg += struct.pack(f"<{face_count}I", *mesh.sizes)
+        logging.info(
+            "PUT_SOME_1 sending filename=%r mesh=%r existing_stable_id=%s options=%s vertices=%s faces=%s indices=%s payload_bytes=%s",
+            filename,
+            mesh.name,
+            existing_stable_id,
+            DEFAULT_PUT_OPTIONS,
+            vertex_count,
+            face_count,
+            index_count,
+            len(msg),
+        )
         await self._send(ws, MessageType.PUT_SOME_1, msg)
 
     def _decode_transaction(self, message: bytes, offset: int) -> tuple[str, list[dict[str, Any]]]:
@@ -200,6 +217,9 @@ class PlasticityClient:
             raise RuntimeError(f"Plasticity PUT_SOME failed with code {code}")
         if not items:
             raise RuntimeError("Plasticity PUT_SOME succeeded but returned no item ids")
+        invalid_items = [item for item in items if item[1] == 0 or item[2] == 0]
+        if invalid_items:
+            raise RuntimeError(f"Plasticity PUT_SOME returned invalid item ids: {invalid_items}")
         logging.info("PUT_SOME_1 returned items=%s", items)
         return items[0][1], items[0][2]
 

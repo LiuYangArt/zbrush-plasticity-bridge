@@ -150,12 +150,20 @@
 ,0,260]
 [PD]
 
-[IButton,"ZPlugin:Plasticity Bridge:Send To Plasticity","Export current Tool/SubTool OBJ and send to Plasticity",
+[IButton,"ZPlugin:Plasticity Bridge:Send To Plasticity","Export current Tool/SubTool base subdivision OBJ and send to Plasticity",
     [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,currentSDiv,-1]
+        [If,[IExists,"Tool:Geometry:SDiv"],
+            [VarSet,currentSDiv,[IGet,"Tool:Geometry:SDiv"]]
+            [ISet,"Tool:Geometry:SDiv",[IGetMin,"Tool:Geometry:SDiv"]]
+        ]
         [FileNameSetNext,exportObj]
         [IKeyPress,13,[IPress,"Tool:Export"]]
+        [If,currentSDiv > -1,
+            [ISet,"Tool:Geometry:SDiv",currentSDiv]
+        ]
         [ShellExecute,[StrMerge,bridgeCmd," helper-send-to-plasticity --server ",server]]
-        [Note,"Send requested. Check Plasticity or bridge.log/results.",,2]
+        [Note,"Send requested from base SDiv. Check Plasticity or bridge.log/results.",,2]
     ,
         [Note,"No editable Tool. Enter Edit mode first.",,3]
     ]

@@ -41,6 +41,8 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertIn("import_from_plasticity_goz_medium.cmd", plugin_text)
             self.assertIn("Import Written GoZ", plugin_text)
             self.assertIn("open_log.cmd", plugin_text)
+            self.assertIn('[ISet,"Tool:Geometry:SDiv",[IGetMin,"Tool:Geometry:SDiv"]]', plugin_text)
+            self.assertIn('[ISet,"Tool:Geometry:SDiv",currentSDiv]', plugin_text)
             self.assertNotIn("--no-launch-zbrush", plugin_text)
             self.assertNotIn("PZBWaitAndImportGoZ", plugin_text)
             self.assertNotIn("[Delay,0.5]", plugin_text)

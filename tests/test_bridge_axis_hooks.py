@@ -32,12 +32,12 @@ class BridgeAxisHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bridge_dir = Path(tmp)
             obj_path = bridge_dir / "zbrush_to_plasticity.obj"
-            write_obj(obj_path, MeshData("m", [1, -3, 2], [0, 0, 0], [3]))
+            write_obj(obj_path, MeshData("m", [1, 3, 2], [0, 0, 0], [3]))
             (bridge_dir / "bridge_metadata.json").write_text("{}", encoding="utf-8")
             with patch("plasticity_zbrush_bridge.helper_commands.put_mesh", return_value=(10, 20)) as put_mesh:
                 helper_send_to_plasticity(bridge_dir, "localhost:8980", obj_path)
         sent_mesh = put_mesh.call_args.args[1]
-        self.assertEqual(sent_mesh.positions, [1, 2, 3])
+        self.assertEqual(sent_mesh.positions, [1, -2, 3])
 
 
 if __name__ == "__main__":

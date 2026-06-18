@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from plasticity_zbrush_bridge.obj_io import MeshData
-from plasticity_zbrush_bridge.plasticity_protocol import MessageType, PlasticityClient, _str
+from plasticity_zbrush_bridge.plasticity_protocol import DEFAULT_PUT_OPTIONS, MessageType, PlasticityClient, _str
 
 
 class FakeWs:
@@ -23,6 +23,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(message_type, MessageType.PUT_SOME_1.value)
         self.assertEqual(message_id, 1)
         self.assertIn(struct.pack("<I", 123), ws.sent)
+        self.assertIn(struct.pack("<Q", DEFAULT_PUT_OPTIONS), ws.sent)
         self.assertIn(struct.pack("<II", 1, 3), ws.sent)
 
     def test_decode_put_some_result_returns_real_ids(self):
@@ -32,6 +33,15 @@ class ProtocolTests(unittest.TestCase):
         response += _str("zbrush-current-tool")
         response += struct.pack("<II", 321, 654)
         self.assertEqual(PlasticityClient("x")._decode_put_some_result(response), (321, 654))
+
+    def test_decode_put_some_result_rejects_zero_ids(self):
+        response = struct.pack("<III", MessageType.PUT_SOME_1.value, 7, 200)
+        response += struct.pack("<I", 0)
+        response += struct.pack("<I", 1)
+        response += _str("zbrush-current-tool")
+        response += struct.pack("<II", 0, 0)
+        with self.assertRaisesRegex(RuntimeError, "invalid item ids"):
+            PlasticityClient("x")._decode_put_some_result(response)
 
 
 if __name__ == "__main__":

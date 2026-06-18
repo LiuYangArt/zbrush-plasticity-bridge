@@ -1,6 +1,6 @@
 import unittest
 
-from plasticity_zbrush_bridge.axis_conversion import plasticity_to_zbrush_mesh, zbrush_to_plasticity_mesh
+from plasticity_zbrush_bridge.axis_conversion import plasticity_to_zbrush_mesh, zbrush_obj_export_to_plasticity_mesh, zbrush_to_plasticity_mesh
 from plasticity_zbrush_bridge.obj_io import MeshData
 
 
@@ -14,6 +14,11 @@ class AxisConversionTests(unittest.TestCase):
         mesh = MeshData("m", [1, -3, 2], [0], [1])
         converted = zbrush_to_plasticity_mesh(mesh)
         self.assertEqual(converted.positions, [1, 2, 3])
+
+    def test_zbrush_obj_export_y_up_becomes_plasticity_z_up(self):
+        mesh = MeshData("m", [1, 3, 2], [0], [1])
+        converted = zbrush_obj_export_to_plasticity_mesh(mesh)
+        self.assertEqual(converted.positions, [1, -2, 3])
 
     def test_round_trip_preserves_faces(self):
         mesh = MeshData("m", [0, 0, 0, 1, 2, 3, -4, 5, -6], [0, 1, 2], [3])
