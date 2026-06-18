@@ -121,3 +121,17 @@ Refacet UI order now follows Plasticity Blender gamedev: `Facet Type`, `Density`
 #### Note
 
 ZScript has no native Blender-style enum buttons here, so `Facet Type` remains a 1/2/3 slider: `1 Tri`, `2 Quad`, `3 Ngon`.
+
+### 2026-06-18 Refacet long control path lookup
+
+#### Symptom
+
+`Refacet Current` 仍在 ZScript 层报错，错误点落在 `[IGet,"ZPlugin:Plasticity Bridge:Refacet:Edge ... Tolerance"]`。
+
+#### Root cause
+
+把内部控件路径改成长名后，ZBrush 2022 对 `IGet` 的长路径 lookup 不稳定。之前短路径 `Edge Chord / Edge Angle / Face Plane / Face Angle` 可以稳定读取。
+
+#### Fix
+
+内部控件路径恢复短名：`Edge Chord`、`Edge Angle`、`Face Plane`、`Face Angle`。tooltip/顺序继续按 Plasticity Blender gamedev 的命名展示为 Tolerance 参数。
