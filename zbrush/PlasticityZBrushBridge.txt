@@ -197,6 +197,77 @@
     ]
 ,pzbStableIDsText,pzbHasPlasticityResult]
 
+[RoutineDef,PZBCollectActiveStableID,
+    [VarSet,pzbActiveStableID,0]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,pzbActiveName,""]
+        [RoutineCall,PZBGetCurrentSubToolName,pzbActiveName]
+        [RoutineCall,PZBStableIDFromObjectName,pzbActiveName,pzbActiveStableID]
+    ]
+,pzbActiveStableID]
+
+[RoutineDef,PZBBuildRefacetArgs,
+    [VarSet,pzbRefacetMaxSides,3]
+    [VarSet,pzbRefacetPlaneAngle,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Plane Angle"]]
+    [VarSet,pzbRefacetShape,20501]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Facet"] == 2,
+        [VarSet,pzbRefacetMaxSides,4]
+        [VarSet,pzbRefacetPlaneAngle,0]
+    ]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Facet"] >= 3,
+        [VarSet,pzbRefacetMaxSides,128]
+        [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Convex Ngons"] > 0,
+            [VarSet,pzbRefacetShape,20502]
+        ]
+    ]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Facet"] <= 1,
+        [VarSet,pzbRefacetPlaneAngle,0]
+    ]
+    [VarSet,pzbRefacetMinWidth,0]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Use Min W"] > 0,
+        [VarSet,pzbRefacetMinWidth,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Min W"]]
+    ]
+    [VarSet,pzbRefacetMaxWidth,0]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Use Max W"] > 0,
+        [VarSet,pzbRefacetMaxWidth,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Max W"]]
+    ]
+    [If,pzbRefacetMaxWidth > 0,
+        [If,pzbRefacetMinWidth > 0,
+            [If,pzbRefacetMaxWidth < pzbRefacetMinWidth,
+                [VarSet,pzbRefacetMaxWidth,pzbRefacetMinWidth]
+            ]
+        ]
+    ]
+    [VarSet,pzbRefacetCurveMax,0]
+    [If,pzbRefacetMaxWidth > 0,
+        [VarSet,pzbRefacetCurveMax,[Val,pzbRefacetMaxWidth * 0.70710678]]
+    ]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Use Curve Len"] > 0,
+        [VarSet,pzbRefacetCurveMax,[IGet,"ZPlugin:Plasticity Bridge:Refacet:Curve Len"]]
+    ]
+    [VarSet,pzbRefacetArgs,[StrMerge,bridgeDir,"|",server,"|",pzbRefacetIDs,"|",pzbRefacetMaxSides,"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Rel BBox"],"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Edge Chord"],"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Edge Angle"],"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Face Plane"],"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Face Angle"],"|",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Match Topo"],"|",pzbRefacetPlaneAngle,"|",pzbRefacetMinWidth,"|",pzbRefacetMaxWidth,"|",pzbRefacetCurveMax,"|",pzbRefacetShape]]
+,pzbRefacetIDs,pzbRefacetArgs]
+
+[RoutineDef,PZBRunRefacet,
+    [If,[StrLength,pzbRefacetIDs] <= 0,
+        [Note,"No Plasticity SubTool selected/found for Refacet.",,3]
+    ,
+        [VarSet,pzbRefacetArgs,""]
+        [RoutineCall,PZBBuildRefacetArgs,pzbRefacetIDs,pzbRefacetArgs]
+        [VarSet,pzbRefacetStart,[ZBrushInfo,2]]
+        [VarSet,pzbRefacetResult,[FileExecute,rustDllPath,"pzb_refacet_from_plasticity",pzbRefacetArgs,0]]
+        [VarSet,pzbRefacetAfterCall,[ZBrushInfo,2]]
+        [VarSet,pzbRefacetDelta,[Val,pzbRefacetAfterCall - pzbRefacetStart]]
+        [If,pzbRefacetResult > 0,
+            [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_before_zscript_load result=",pzbRefacetResult," script=",importScriptPath],0]]
+            [FileNameSetNext,importScriptPath]
+            [IPress,"ZScript:Load"]
+        ,
+            [Note,[StrMerge,"Refacet failed result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s. Check bridge.log/results."],,3]
+        ]
+    ]
+,pzbRefacetIDs]
+
 [RoutineDef,PZBImportGoZ,
     [RoutineCall,PZBResolveGoZPaths]
     [VarSet,variablesFile,[StrMerge,GoZProjectsPath,"GoB_variables.zvr"]]
@@ -283,8 +354,9 @@
     [MemDelete,PZB_ObjectList_InputMem]
 ]
 
-[ISlider,"ZPlugin:Plasticity Bridge:Quality",2,1,1,3,"1 Low, 2 Medium, 3 High",[VarSet,noop,0],0,260]
+[ISlider,"ZPlugin:Plasticity Bridge:Quality",2,1,1,3,"1 Low, 2 Medium, 3 High",[VarSet,noop,0],,.9]
 [PD]
+[PenMove,0,6]
 
 [IButton,"ZPlugin:Plasticity Bridge:Import From Plasticity","Fetch visible Plasticity meshes through Rust DLL, write GoZ, then import them",
     [VarSet,quality,"medium"]
@@ -323,8 +395,87 @@
             [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
         ]
     ]
-,0,260]
+,,.9]
 [PD]
+[PenMove,0,6]
+
+[ISubPalette,"ZPlugin:Plasticity Bridge:Refacet"]
+[PD]
+[PenMove,0,6]
+
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Facet",1,1,1,3,"1 Tri, 2 Quad, 3 Ngon",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Preset Tol",0.01,0.0001,0,0.1,"Simple tolerance preset helper",[ISet,"ZPlugin:Plasticity Bridge:Refacet:Edge Chord",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Preset Tol"]] [ISet,"ZPlugin:Plasticity Bridge:Refacet:Face Plane",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Preset Tol"]],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Preset Angle",0.45,0.01,0,1.0,"Simple angle preset helper",[ISet,"ZPlugin:Plasticity Bridge:Refacet:Edge Angle",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Preset Angle"]] [ISet,"ZPlugin:Plasticity Bridge:Refacet:Face Angle",[IGet,"ZPlugin:Plasticity Bridge:Refacet:Preset Angle"]],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Edge Chord",0.01,0.0001,0,1.0,"Plasticity edge chord tolerance",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Edge Angle",0.45,0.01,0,1.0,"Plasticity edge angle tolerance",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Face Plane",0.01,0.0001,0,1.0,"Plasticity face plane tolerance",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Face Angle",0.45,0.01,0,1.0,"Plasticity face angle tolerance",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Plane Angle",0.1,0.01,0,3.14159,"Plane angle for Ngon faceting",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Use Min W",0,"Enable min width",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Min W",0.01,0.01,0,10,"Minimum facet width",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Use Max W",0,"Enable max width",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Max W",1.0,0.01,0.0001,1000,"Maximum facet width",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Use Curve Len",0,"Override curve max length",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+[ISlider,"ZPlugin:Plasticity Bridge:Refacet:Curve Len",0,0.01,0,1000,"Curve max length",[VarSet,noop,0],,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Rel BBox",1,"Use bbox-relative tolerances",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Match Topo",1,"Ask Plasticity to match topology",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+[ISwitch,"ZPlugin:Plasticity Bridge:Refacet:Convex Ngons",0,"Use convex ngons only when Ngon is selected",[VarSet,noop,0],[VarSet,noop,0],0,.9]
+[PD]
+[PenMove,0,6]
+
+[IButton,"ZPlugin:Plasticity Bridge:Refacet:Current","Refacet only the active Plasticity SubTool using current parameters",
+    [VarSet,pzbCurrentStableID,0]
+    [RoutineCall,PZBCollectActiveStableID,pzbCurrentStableID]
+    [If,pzbCurrentStableID > 0,
+        [VarSet,pzbRefacetIDs,[StrMerge,pzbCurrentStableID]]
+        [RoutineCall,PZBRunRefacet,pzbRefacetIDs]
+    ,
+        [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
+    ]
+,,.9]
+[PD]
+[PenMove,0,6]
+
+[IButton,"ZPlugin:Plasticity Bridge:Refacet:All PZB SubTools","Refacet all current ZBrush SubTools with PZB_ stable IDs",
+    [VarSet,pzbRefacetIDs,""]
+    [VarSet,pzbHasRefacetTargets,0]
+    [RoutineCall,PZBCollectStableIDs,pzbRefacetIDs,pzbHasRefacetTargets]
+    [RoutineCall,PZBRunRefacet,pzbRefacetIDs]
+,,.9]
+[PD]
+[PenMove,0,6]
 
 [IButton,"ZPlugin:Plasticity Bridge:Send To Plasticity","Export current Tool/SubTool base subdivision OBJ and send to Plasticity",
     [If,[IGet,"Transform:Edit"] == 1,
@@ -350,10 +501,19 @@
     ,
         [Note,"No editable Tool. Enter Edit mode first.",,3]
     ]
-,0,260]
+,,.9]
 [PD]
+[PenMove,0,6]
 
 [IButton,"ZPlugin:Plasticity Bridge:Open Log","Open bridge.log",
     [ShellExecute,openLogCmd]
-,0,260]
+,,.9]
 [PD]
+
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Min W"]
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Max W"]
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Curve Len"]
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Rel BBox"]
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Match Topo"]
+[IEnable,"ZPlugin:Plasticity Bridge:Refacet:Convex Ngons"]
+

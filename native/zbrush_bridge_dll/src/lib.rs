@@ -60,7 +60,7 @@ struct MeshData {
     indices: Vec<u32>,
     sizes: Vec<u32>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PlasticityObject {
     object_type: u32,
     id: u32,
@@ -89,9 +89,39 @@ struct ImportedObjectMetadata {
     zbrush_subtool_id: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RefacetOptions {
-    tolerance: f32,
+    relative_to_bbox: bool,
+    curve_chord_tolerance: f32,
+    curve_chord_angle: f32,
+    surface_plane_tolerance: f32,
+    surface_plane_angle: f32,
+    match_topology: bool,
+    max_sides: u32,
+    plane_angle: f32,
+    min_width: f32,
+    max_width: f32,
+    curve_chord_max: f32,
+    shape: u32,
+}
+
+impl Default for RefacetOptions {
+    fn default() -> Self {
+        Self {
+            relative_to_bbox: true,
+            curve_chord_tolerance: 0.01,
+            curve_chord_angle: 0.35,
+            surface_plane_tolerance: 0.01,
+            surface_plane_angle: 0.35,
+            match_topology: true,
+            max_sides: 3,
+            plane_angle: 0.0,
+            min_width: 0.0,
+            max_width: 0.0,
+            curve_chord_max: 0.0,
+            shape: FACET_SHAPE_CUT,
+        }
+    }
 }
 #[derive(Debug, Default, Serialize)]
 struct ImportIncrementalPlan {
@@ -195,6 +225,29 @@ pub extern "C" fn pzb_import_from_plasticity(
             let _ = append_log(
                 &bridge_dir,
                 &format!("import_from_plasticity failed error={}", error),
+            );
+            -1.0
+        }
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pzb_refacet_from_plasticity(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    let start = Instant::now();
+    match std::panic::catch_unwind(|| refacet_from_plasticity(optional_text_input, start)) {
+        Ok(Ok(count)) => count as c_float,
+        Ok(Err(error)) => {
+            let (bridge_dir, _, _, _) = parse_refacet_input(optional_text_input);
+            let _ = write_refacet_failure_result(&bridge_dir, &error.to_string(), start);
+            let _ = append_log(
+                &bridge_dir,
+                &format!("refacet_from_plasticity failed error={}", error),
             );
             -1.0
         }
@@ -481,6 +534,39 @@ fn send_to_plasticity(
     Ok(())
 }
 
+fn refacet_from_plasticity(
+    optional_text_input: *const c_char,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (bridge_dir, server, target_ids, options) = parse_refacet_input(optional_text_input);
+    fs::create_dir_all(bridge_dir.join("results"))?;
+    if target_ids.is_empty() {
+        return Err("Refacet requires at least one Plasticity stable ID".into());
+    }
+    append_log(
+        &bridge_dir,
+        &format!(
+            "refacet_from_plasticity start server={} ids={:?} bridge_dir={} max_sides={} tolerance={} angle={}",
+            server,
+            target_ids,
+            bridge_dir.display(),
+            options.max_sides,
+            options.surface_plane_tolerance,
+            options.surface_plane_angle
+        ),
+    )?;
+
+    let results = fetch_plasticity_meshes_by_ids(&server, &target_ids, &options)?;
+    if results.is_empty() {
+        return Err(format!(
+            "Plasticity returned no refacet mesh items for {:?}",
+            target_ids
+        )
+        .into());
+    }
+    write_refacet_import_artifacts(&bridge_dir, &server, &target_ids, results, start)
+}
+
 fn import_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
@@ -498,9 +584,7 @@ fn import_from_plasticity(
         ),
     )?;
 
-    let options = RefacetOptions {
-        tolerance: quality_tolerance(&quality),
-    };
+    let options = quality_refacet_options(&quality);
     let results = fetch_plasticity_meshes(&server, &options)?;
     if results.is_empty() {
         return Err("Plasticity returned no refaceted mesh items".into());
@@ -767,6 +851,42 @@ fn fetch_plasticity_meshes(
         &objects,
     )
 }
+
+fn fetch_plasticity_meshes_by_ids(
+    server: &str,
+    target_ids: &[u32],
+    options: &RefacetOptions,
+) -> Result<Vec<ImportMeshResult>, Box<dyn std::error::Error>> {
+    let (mut socket, _) = connect(format!("ws://{}", server))?;
+    let mut message_id = 0_u32;
+    handshake(&mut socket, &mut message_id)?;
+    let (filename, objects) = list_mesh_objects(&mut socket, MESSAGE_LIST_ALL_1, &mut message_id)?;
+    let by_id: HashMap<u32, PlasticityObject> = objects
+        .into_iter()
+        .filter(|object| object.object_type == OBJECT_SOLID || object.object_type == OBJECT_SHEET)
+        .map(|object| (object.id, object))
+        .collect();
+    let mut selected = Vec::new();
+    let mut missing = Vec::new();
+    for id in target_ids {
+        match by_id.get(id) {
+            Some(object) => selected.push(object.clone()),
+            None => missing.push(*id),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("Plasticity mesh IDs not found for refacet: {:?}", missing).into());
+    }
+    refacet_some(
+        &mut socket,
+        &filename,
+        target_ids,
+        options,
+        &mut message_id,
+        &selected,
+    )
+}
+
 fn put_mesh(
     server: &str,
     mesh: &MeshData,
@@ -837,18 +957,18 @@ fn refacet_some(
     for id in object_ids {
         push_u32(&mut payload, *id);
     }
-    push_u32(&mut payload, 1);
-    push_f32(&mut payload, options.tolerance);
-    push_f32(&mut payload, 0.35);
-    push_f32(&mut payload, options.tolerance);
-    push_f32(&mut payload, 0.35);
-    push_u32(&mut payload, 1);
-    push_u32(&mut payload, 3);
-    push_f32(&mut payload, 0.0);
-    push_f32(&mut payload, 0.0);
-    push_f32(&mut payload, 0.0);
-    push_f32(&mut payload, 0.0);
-    push_u32(&mut payload, FACET_SHAPE_CUT);
+    push_u32(&mut payload, if options.relative_to_bbox { 1 } else { 0 });
+    push_f32(&mut payload, options.curve_chord_tolerance);
+    push_f32(&mut payload, options.curve_chord_angle);
+    push_f32(&mut payload, options.surface_plane_tolerance);
+    push_f32(&mut payload, options.surface_plane_angle);
+    push_u32(&mut payload, if options.match_topology { 1 } else { 0 });
+    push_u32(&mut payload, options.max_sides);
+    push_f32(&mut payload, options.plane_angle);
+    push_f32(&mut payload, options.min_width);
+    push_f32(&mut payload, options.max_width);
+    push_f32(&mut payload, options.curve_chord_max);
+    push_u32(&mut payload, options.shape);
     send_message(socket, MESSAGE_REFACET_SOME_1, &payload, message_id)?;
     let response = recv_binary(socket)?;
     decode_refacet_result(&response, source_objects)
@@ -1180,6 +1300,157 @@ fn plasticity_to_zbrush(mesh: &mut MeshData) {
         point[1] = -z;
         point[2] = y;
     }
+}
+
+fn write_refacet_import_artifacts(
+    bridge_dir: &Path,
+    server: &str,
+    target_ids: &[u32],
+    results: Vec<ImportMeshResult>,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let metadata_path = bridge_dir.join("bridge_metadata.json");
+    let previous_metadata = load_metadata(&metadata_path)?;
+    let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_metadata
+        .import_objects
+        .iter()
+        .map(|item| (item.stable_id, item))
+        .collect();
+    let filename = results
+        .first()
+        .map(|item| item.filename.clone())
+        .unwrap_or_else(|| previous_metadata.plasticity_filename.clone());
+    let paths = default_goz_paths();
+    ensure_goz_dirs(&paths)?;
+    cleanup_owned_goz_artifacts(&paths.project_dir)?;
+    write_gob_variables(&paths.project_dir)?;
+    cleanup_previous_import_artifacts(bridge_dir, &paths.project_dir)?;
+
+    let mut object_list = String::new();
+    let mut updated_objects: Vec<ImportedObjectMetadata> = previous_metadata
+        .import_objects
+        .iter()
+        .filter(|item| !target_ids.contains(&item.stable_id))
+        .cloned()
+        .collect();
+    let mut result_items = String::new();
+    let mut imported_target_ids = Vec::new();
+    let mut last_goz = String::new();
+
+    for (index, mut item) in results.into_iter().enumerate() {
+        plasticity_to_zbrush(&mut item.mesh);
+        let original_name = item.mesh.name.clone();
+        let display_name = owned_goz_file_stem(
+            item.stable_id,
+            &sanitize_zbrush_subtool_name(&original_name),
+        );
+        item.mesh.name = display_name.clone();
+        let base_path = paths.project_dir.join(&display_name);
+        let goz_path = path_with_suffix(&base_path, ".GoZ");
+        let ztn_path = path_with_suffix(&base_path, ".ztn");
+        let goz_text = path_to_goz_text(&goz_path, false);
+
+        atomic_write_goz(&goz_path, &item.mesh)?;
+        atomic_write_text(&ztn_path, &path_to_goz_text(&base_path, false))?;
+        object_list.push_str(&path_to_goz_text(&base_path, false));
+        object_list.push('\n');
+        last_goz = goz_text.clone();
+        imported_target_ids.push(item.stable_id);
+
+        if index > 0 {
+            result_items.push_str(",\n");
+        }
+        result_items.push_str(&format!(
+            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"original_name\": \"{}\", \"goz_path\": \"{}\", \"vertices\": {}, \"faces\": {}}}",
+            item.stable_id,
+            item.version_id,
+            escape_json(&display_name),
+            escape_json(&original_name),
+            escape_json(&goz_text),
+            item.mesh.positions.len() / 3,
+            item.mesh.sizes.len()
+        ));
+        updated_objects.push(ImportedObjectMetadata {
+            stable_id: item.stable_id,
+            version_id: item.version_id,
+            name: display_name.clone(),
+            original_name,
+            goz_path: goz_text,
+            import_order: previous_by_id
+                .get(&item.stable_id)
+                .map(|previous| previous.import_order)
+                .unwrap_or(index),
+            zbrush_subtool_id: previous_by_id
+                .get(&item.stable_id)
+                .map(|previous| previous.zbrush_subtool_id)
+                .unwrap_or(0),
+        });
+        append_log(
+            bridge_dir,
+            &format!(
+                "refacet wrote goz={} stable_id={} version_id={} vertices={} faces={}",
+                last_goz,
+                item.stable_id,
+                item.version_id,
+                item.mesh.positions.len() / 3,
+                item.mesh.sizes.len()
+            ),
+        )?;
+    }
+
+    let import_count = imported_target_ids.len();
+    write_import_object_list(&paths.object_list_path, &object_list, import_count)?;
+    write_import_subtool_actions(bridge_dir, "delete_stable_ids", &imported_target_ids)?;
+    let plan = ImportIncrementalPlan {
+        changed: imported_target_ids.clone(),
+        ..ImportIncrementalPlan::default()
+    };
+    write_import_incremental_plan(bridge_dir, &plan)?;
+
+    let mut metadata = previous_metadata;
+    metadata.plasticity_filename = filename.clone();
+    metadata.plasticity_stable_id = updated_objects
+        .first()
+        .map(|item| item.stable_id)
+        .unwrap_or(0);
+    metadata.plasticity_version_id = updated_objects
+        .first()
+        .map(|item| item.version_id)
+        .unwrap_or(0);
+    metadata.last_operation = "refacet_from_plasticity_native".to_owned();
+    metadata.goz_application = APP_NAME.to_owned();
+    metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
+    metadata.last_goz_object = last_goz.clone();
+    metadata.import_objects = updated_objects;
+    save_metadata(&metadata_path, &metadata)?;
+
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let json = format!(
+        "{{\n  \"ok\": true,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"target_ids\": {:?},\n  \"import_count\": {},\n  \"objects\": [\n{}\n  ]\n}}\n",
+        elapsed_ms,
+        escape_json(server),
+        escape_json(&filename),
+        escape_json(&paths.object_list_path.to_string_lossy()),
+        imported_target_ids,
+        import_count,
+        result_items
+    );
+    fs::write(
+        bridge_dir
+            .join("results")
+            .join("refacet_from_plasticity_native.json"),
+        json,
+    )?;
+    append_log(
+        bridge_dir,
+        &format!(
+            "refacet_from_plasticity ok import_count={} object_list={} elapsed_ms={:.3}",
+            import_count,
+            paths.object_list_path.display(),
+            elapsed_ms
+        ),
+    )?;
+    Ok(import_count)
 }
 
 fn load_metadata(path: &Path) -> Result<BridgeMetadata, Box<dyn std::error::Error>> {
@@ -1537,11 +1808,82 @@ fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Opt
     )
 }
 
+fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, RefacetOptions) {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let parts: Vec<&str> = raw.split('|').collect();
+    let bridge_dir = parts
+        .get(0)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_bridge_dir);
+    let server = parts
+        .get(1)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("localhost:8980")
+        .to_owned();
+    let stable_ids = parts
+        .get(2)
+        .map(|value| {
+            value
+                .split(',')
+                .filter_map(|id| id.trim().parse::<u32>().ok())
+                .filter(|id| *id > 0)
+                .collect::<Vec<u32>>()
+        })
+        .unwrap_or_default();
+    let mut options = RefacetOptions::default();
+    options.max_sides = parse_u32_part(&parts, 3, options.max_sides);
+    options.relative_to_bbox = parse_bool_part(&parts, 4, options.relative_to_bbox);
+    options.curve_chord_tolerance = parse_f32_part(&parts, 5, options.curve_chord_tolerance);
+    options.curve_chord_angle = parse_f32_part(&parts, 6, options.curve_chord_angle);
+    options.surface_plane_tolerance = parse_f32_part(&parts, 7, options.surface_plane_tolerance);
+    options.surface_plane_angle = parse_f32_part(&parts, 8, options.surface_plane_angle);
+    options.match_topology = parse_bool_part(&parts, 9, options.match_topology);
+    options.plane_angle = parse_f32_part(&parts, 10, options.plane_angle);
+    options.min_width = parse_f32_part(&parts, 11, options.min_width);
+    options.max_width = parse_f32_part(&parts, 12, options.max_width);
+    options.curve_chord_max = parse_f32_part(&parts, 13, options.curve_chord_max);
+    options.shape = parse_u32_part(&parts, 14, options.shape);
+    (bridge_dir, server, stable_ids, options)
+}
+
+fn parse_f32_part(parts: &[&str], index: usize, default: f32) -> f32 {
+    parts
+        .get(index)
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .unwrap_or(default)
+}
+
+fn parse_u32_part(parts: &[&str], index: usize, default: u32) -> u32 {
+    parts
+        .get(index)
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(default)
+}
+
+fn parse_bool_part(parts: &[&str], index: usize, default: bool) -> bool {
+    parts
+        .get(index)
+        .map(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "True"))
+        .unwrap_or(default)
+}
+
 fn quality_tolerance(quality: &str) -> f32 {
     match quality {
         "low" => 0.05,
         "high" => 0.002,
         _ => 0.01,
+    }
+}
+
+fn quality_refacet_options(quality: &str) -> RefacetOptions {
+    let tolerance = quality_tolerance(quality);
+    RefacetOptions {
+        curve_chord_tolerance: tolerance,
+        surface_plane_tolerance: tolerance,
+        ..RefacetOptions::default()
     }
 }
 fn parse_record_imported_subtool_input(ptr: *const c_char) -> (PathBuf, u32, u64) {
@@ -1973,6 +2315,26 @@ fn write_import_failure_result(
         bridge_dir
             .join("results")
             .join("import_from_plasticity_native.json"),
+        json,
+    )
+}
+
+fn write_refacet_failure_result(
+    bridge_dir: &Path,
+    error: &str,
+    start: Instant,
+) -> std::io::Result<()> {
+    fs::create_dir_all(bridge_dir.join("results"))?;
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let json = format!(
+        "{{\n  \"ok\": false,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\"\n}}\n",
+        elapsed_ms,
+        escape_json(error)
+    );
+    fs::write(
+        bridge_dir
+            .join("results")
+            .join("refacet_from_plasticity_native.json"),
         json,
     )
 }
