@@ -1,0 +1,4 @@
+interface:
+  display_name: "ZBrush Rust DLL"
+  short_description: "Build native ZBrush FileExecute DLLs"
+  default_prompt: "Use $zbrush-rust-dll to add or debug a native FileExecute DLL routine for this ZBrush plugin."

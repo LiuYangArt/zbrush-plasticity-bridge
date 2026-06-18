@@ -7,3 +7,5 @@ bridge-work/
 .dist/
 *.egg-info/
 zbrush/PlasticityZBrushBridge.zsc
+target/
+native/**/target/

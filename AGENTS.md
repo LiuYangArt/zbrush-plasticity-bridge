@@ -47,6 +47,9 @@ python -m venv .venv
 - 修改协议前先参考 Plasticity Blender 插件里的 `client.py`。
 - ZScript 必须兼容 ZBrush 2022，避免使用新版本未知命令。
 - 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
+- 修改 ZBrush Rust DLL / `[FileExecute]` 路线前必须使用项目 skill：`skills/zbrush-rust-dll`。
+- ZBrush 插件 DLL 放在 `C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge/`；Public Documents 只放 OBJ、metadata、log、results 等运行时 artifacts。
+- 性能敏感按钮不要用 Rust exe 替代 Python helper；只要走 `[ShellExecute]`，ZBrush 2022 仍有约 5 秒固定返回延迟。
 - UI 重叠/布局问题记录在 `docs/postmortem-zplugin-ui-layout.md`。
 - zScript command list: @docs\zbrush-examples\ZScriptCommandsList.txt
 - zPluginExample: @docs\zbrush-examples\ZPluginExample.txt

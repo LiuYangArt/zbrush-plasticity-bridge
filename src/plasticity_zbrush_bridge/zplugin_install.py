@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import filecmp
 import json
 import shutil
+import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -10,6 +12,9 @@ from pathlib import Path
 from .paths import ensure_bridge_dir
 
 DEFAULT_ZBRUSH_ZPLUGS64_DIR = Path("C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64")
+PLUGIN_NAME = "PlasticityZBrushBridge"
+RUST_DLL_NAME = f"{PLUGIN_NAME}.dll"
+DEFAULT_RUST_DLL_PATH = f"C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\{RUST_DLL_NAME}"
 
 
 @dataclass
@@ -32,7 +37,7 @@ def install_zplugin(
         raise FileNotFoundError(f"ZBrush ZPlugs64 directory not found: {target_dir}")
 
     project_zbrush_dir = Path(__file__).resolve().parents[2] / "zbrush"
-    source = project_zbrush_dir / "PlasticityZBrushBridge.txt"
+    source = project_zbrush_dir / f"{PLUGIN_NAME}.txt"
     if not source.exists():
         raise FileNotFoundError(f"ZPlugin source not found: {source}")
 
@@ -51,8 +56,9 @@ def install_zplugin(
     )
 
     import_script = _install_import_script(project_zbrush_dir, bridge)
+    rust_dll = _install_rust_dll(project_zbrush_dir, target_dir)
 
-    target = target_dir / "PlasticityZBrushBridge.txt"
+    target = target_dir / f"{PLUGIN_NAME}.txt"
     plugin_text = source.read_text(encoding="utf-8").replace(
         "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\bridge_helper.cmd",
         str(launcher),
@@ -61,6 +67,11 @@ def install_zplugin(
         "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\PlasticityZBrushBridge_Import.txt",
         str(import_script),
     )
+    if rust_dll is not None:
+        plugin_text = plugin_text.replace(
+            f'[VarDef,rustDllPath,"{DEFAULT_RUST_DLL_PATH}"]',
+            f'[VarDef,rustDllPath,"{rust_dll}"]',
+        )
     plugin_text = plugin_text.replace('[VarDef,server,"localhost:8980"]', f'[VarDef,server,"{server}"]')
     target.write_text(plugin_text, encoding="utf-8")
 
@@ -70,6 +81,8 @@ def install_zplugin(
         stale_command.unlink()
     _write_import_goz_wrappers(commands_dir, helper, server, import_script)
     _write_open_log_wrapper(commands_dir, bridge)
+    _write_debug_ping_wrapper(commands_dir, bridge, helper)
+    _write_debug_async_ping_wrapper(commands_dir, bridge, helper)
     (bridge / "results").mkdir(parents=True, exist_ok=True)
     config = {
         "helper_python": str(helper),
@@ -95,6 +108,53 @@ def _write_import_goz_wrappers(commands_dir: Path, helper: Path, server: str, im
             f'1>> "{commands_dir.parent / "bridge_helper_stdout.log"}" 2>> "{commands_dir.parent / "bridge_helper_stderr.log"}"\r\n',
             encoding="utf-8",
         )
+
+
+def _write_debug_ping_wrapper(commands_dir: Path, bridge: Path, helper: Path) -> None:
+    path = commands_dir / "debug_ping.cmd"
+    path.write_text(
+        f'@echo off\r\n'
+        f'>> "{bridge / "debug_ping_cmd.log"}" echo %DATE% %TIME% cmd_start debug-ping\r\n'
+        f'"{helper}" -m plasticity_zbrush_bridge debug-ping '
+        f'1>> "{bridge / "bridge_helper_stdout.log"}" 2>> "{bridge / "bridge_helper_stderr.log"}"\r\n'
+        f'set pzb_debug_errorlevel=%ERRORLEVEL%\r\n'
+        f'>> "{bridge / "debug_ping_cmd.log"}" echo %DATE% %TIME% cmd_end errorlevel=%pzb_debug_errorlevel%\r\n'
+        f'exit /b 0\r\n',
+        encoding="utf-8",
+    )
+
+
+def _write_debug_async_ping_wrapper(commands_dir: Path, bridge: Path, helper: Path) -> None:
+    path = commands_dir / "debug_async_ping.cmd"
+    path.write_text(
+        f'@echo off\r\n'
+        f'>> "{bridge / "debug_async_ping_cmd.log"}" echo %DATE% %TIME% cmd_start debug-async-ping\r\n'
+        f'start "" /B "{helper}" -m plasticity_zbrush_bridge debug-ping '
+        f'1>> "{bridge / "bridge_helper_stdout.log"}" 2>> "{bridge / "bridge_helper_stderr.log"}"\r\n'
+        f'>> "{bridge / "debug_async_ping_cmd.log"}" echo %DATE% %TIME% cmd_launched\r\n'
+        f'exit /b 0\r\n',
+        encoding="utf-8",
+    )
+
+
+def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | None:
+    crate_dir = project_zbrush_dir.parent / "native" / "zbrush_bridge_dll"
+    dll_name = RUST_DLL_NAME
+    release_dll = crate_dir / "target" / "release" / dll_name
+    if not release_dll.exists() and (crate_dir / "Cargo.toml").exists():
+        subprocess.run(["cargo", "build", "--release"], cwd=crate_dir, check=True)
+    if not release_dll.exists():
+        return None
+    plugin_resources = zplugs64_dir / PLUGIN_NAME
+    plugin_resources.mkdir(parents=True, exist_ok=True)
+    target = plugin_resources / dll_name
+    try:
+        shutil.copy2(release_dll, target)
+    except PermissionError as error:
+        if target.exists() and filecmp.cmp(release_dll, target, shallow=False):
+            return target
+        raise RuntimeError(f"Failed to install Rust DLL because ZBrush is using a different DLL: {target}") from error
+    return target
 
 
 def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:

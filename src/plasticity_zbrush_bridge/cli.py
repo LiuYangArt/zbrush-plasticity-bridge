@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import struct
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .axis_conversion import plasticity_to_zbrush_mesh, zbrush_to_plasticity_mesh
@@ -72,6 +74,7 @@ def run_main(argv: list[str] | None = None) -> int:
     install_zplugin_cmd.add_argument("--python-exe", type=Path, default=None)
 
     sub.add_parser("open-log")
+    sub.add_parser("debug-ping")
 
     install_cmd = sub.add_parser("install-goz-app")
     add_command_server_arg(install_cmd)
@@ -137,6 +140,8 @@ def run_main(argv: list[str] | None = None) -> int:
             print(install_result_json(result))
         elif args.command == "open-log":
             open_log(bridge_dir)
+        elif args.command == "debug-ping":
+            debug_ping(bridge_dir)
         elif args.command == "install-goz-app":
             paths = install_goz_app(args.pixologic_dir, server=server, zbrush_exe=args.zbrush_exe)
             print(f"Installed GoZ app: {paths.app_dir}")
@@ -173,6 +178,24 @@ def configure_logging(bridge_dir: Path) -> None:
         format="%(asctime)s %(levelname)s %(message)s",
         force=True,
     )
+
+
+def debug_ping(bridge_dir: Path) -> None:
+    now = datetime.now().astimezone().isoformat(timespec="milliseconds")
+    result = {
+        "ok": True,
+        "operation": "debug_ping",
+        "python_observed_at": now,
+        "pid": os.getpid(),
+        "cwd": os.getcwd(),
+        "bridge_dir": str(bridge_dir),
+        "log_path": str(bridge_dir / "bridge.log"),
+    }
+    result_path = bridge_dir / "results" / "debug_ping.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    logging.info("debug_ping python_observed_at=%s pid=%s cwd=%s", now, os.getpid(), os.getcwd())
+    print(f"debug_ping ok {now}")
 
 
 def open_log(bridge_dir: Path) -> None:

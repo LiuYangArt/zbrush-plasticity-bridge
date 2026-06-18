@@ -14,6 +14,10 @@
 [VarDef,importMediumCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\import_from_plasticity_goz_medium.cmd"]
 [VarDef,importHighCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\import_from_plasticity_goz_high.cmd"]
 [VarDef,openLogCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\open_log.cmd"]
+[VarDef,debugPingCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\debug_ping.cmd"]
+[VarDef,debugAsyncPingCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\debug_async_ping.cmd"]
+[VarDef,debugZScriptPingPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\zscript_debug_ping.txt"]
+[VarDef,rustDllPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
 [VarDef,reportDuration,-1]
@@ -62,6 +66,57 @@
             [RoutineCall,PZBAdjustPath,GoZBrushPath]
         ]
     ]
+]
+
+[RoutineDef,PZBDebugZScriptPing,
+    [VarSet,debugStart,[ZBrushInfo,2]]
+    [VarSet,debugBeforeNote,[ZBrushInfo,2]]
+    [VarSet,debugDelta,[Val,debugBeforeNote - debugStart]]
+    [VarSet,debugMessage,[StrMerge,"PZB UI ping start=",debugStart," note=",debugBeforeNote," delta=",debugDelta,"s"]]
+    [MemCreate,PZB_DebugPingMem,2048,0]
+    [MemWriteString,PZB_DebugPingMem,[StrMerge,debugMessage,[StrFromAsc,10]],0]
+    [MemSaveToFile,PZB_DebugPingMem,debugZScriptPingPath,1]
+    [MemDelete,PZB_DebugPingMem]
+    [Note,debugMessage,,2]
+]
+
+[RoutineDef,PZBDebugHelperPing,
+    [VarSet,debugStart,[ZBrushInfo,2]]
+    [ShellExecute,debugPingCmd]
+    [VarSet,debugAfterShell,[ZBrushInfo,2]]
+    [VarSet,debugDelta,[Val,debugAfterShell - debugStart]]
+    [VarSet,debugMessage,[StrMerge,"PZB helper ping start=",debugStart," afterShell=",debugAfterShell," delta=",debugDelta,"s"]]
+    [MemCreate,PZB_DebugPingMem,2048,0]
+    [MemWriteString,PZB_DebugPingMem,[StrMerge,debugMessage,[StrFromAsc,10],"See debug_ping_cmd.log and results/debug_ping.json",[StrFromAsc,10]],0]
+    [MemSaveToFile,PZB_DebugPingMem,debugZScriptPingPath,1]
+    [MemDelete,PZB_DebugPingMem]
+    [Note,debugMessage,,2]
+]
+
+[RoutineDef,PZBDebugAsyncPing,
+    [VarSet,debugStart,[ZBrushInfo,2]]
+    [ShellExecute,debugAsyncPingCmd]
+    [VarSet,debugAfterShell,[ZBrushInfo,2]]
+    [VarSet,debugDelta,[Val,debugAfterShell - debugStart]]
+    [VarSet,debugMessage,[StrMerge,"PZB async ping start=",debugStart," afterShell=",debugAfterShell," delta=",debugDelta,"s"]]
+    [MemCreate,PZB_DebugPingMem,2048,0]
+    [MemWriteString,PZB_DebugPingMem,[StrMerge,debugMessage,[StrFromAsc,10],"See debug_async_ping_cmd.log and results/debug_ping.json",[StrFromAsc,10]],0]
+    [MemSaveToFile,PZB_DebugPingMem,debugZScriptPingPath,1]
+    [MemDelete,PZB_DebugPingMem]
+    [Note,debugMessage,,2]
+]
+
+[RoutineDef,PZBDebugRustDllPing,
+    [VarSet,debugStart,[ZBrushInfo,2]]
+    [VarSet,debugResult,[FileExecute,rustDllPath,"pzb_ping",bridgeDir,0]]
+    [VarSet,debugAfterCall,[ZBrushInfo,2]]
+    [VarSet,debugDelta,[Val,debugAfterCall - debugStart]]
+    [VarSet,debugMessage,[StrMerge,"PZB rust dll ping result=",debugResult," delta=",debugDelta,"s"]]
+    [MemCreate,PZB_DebugPingMem,2048,0]
+    [MemWriteString,PZB_DebugPingMem,[StrMerge,debugMessage,[StrFromAsc,10],"See results/rust_dll_ping.json",[StrFromAsc,10]],0]
+    [MemSaveToFile,PZB_DebugPingMem,debugZScriptPingPath,1]
+    [MemDelete,PZB_DebugPingMem]
+    [Note,debugMessage,,2]
 ]
 
 [RoutineDef,PZBImportGoZ,
@@ -162,11 +217,38 @@
         [If,currentSDiv > -1,
             [ISet,"Tool:Geometry:SDiv",currentSDiv]
         ]
-        [ShellExecute,[StrMerge,bridgeCmd," helper-send-to-plasticity --server ",server]]
-        [Note,"Send requested from base SDiv. Check Plasticity or bridge.log/results.",,2]
+        [VarSet,sendStart,[ZBrushInfo,2]]
+        [VarSet,sendResult,[FileExecute,rustDllPath,"pzb_send_to_plasticity",[StrMerge,bridgeDir,"|",server],0]]
+        [VarSet,sendAfterCall,[ZBrushInfo,2]]
+        [VarSet,sendDelta,[Val,sendAfterCall - sendStart]]
+        [If,sendResult > 0,
+            [Note,[StrMerge,"Sent to Plasticity via Rust DLL delta=",sendDelta,"s"],,2]
+        ,
+            [Note,[StrMerge,"Rust DLL send failed result=",sendResult," delta=",sendDelta,"s. Check bridge.log/results."],,3]
+        ]
     ,
         [Note,"No editable Tool. Enter Edit mode first.",,3]
     ]
+,0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Debug UI Ping","Diagnostic: show a ZBrush Note and write ZScript-only timing",
+    [RoutineCall,PZBDebugZScriptPing]
+,0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Debug Helper Ping","Diagnostic: launch the minimal Python helper and write results/debug_ping.json",
+    [RoutineCall,PZBDebugHelperPing]
+,0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Debug Async Ping","Diagnostic: launch background Python helper and return immediately",
+    [RoutineCall,PZBDebugAsyncPing]
+,0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Debug Rust DLL Ping","Diagnostic: call Rust DLL through FileExecute",
+    [RoutineCall,PZBDebugRustDllPing]
 ,0,260]
 [PD]
 
