@@ -1,21 +1,23 @@
 # ZBrush Plasticity Bridge
 
-ZBrush 2022 插件：在 ZBrush 内提供两个按钮：
+ZBrush 2022 插件：在 ZBrush 内提供三个按钮：
 
-- `Import From Plasticity`：从 Plasticity 拉取 mesh，按精度选项 refacet 后导入 ZBrush。
-- `Send To Plasticity`：从 ZBrush 导出当前 Tool OBJ，再通过 Plasticity WebSocket 上传。
+- `Import From Plasticity`：启动 Python one-shot helper；helper 从 Plasticity 拉取可见 mesh，写 `PZB_*.GoZ`，再启动 ZBrush GoZ import script。
+- `Send To Plasticity`：当前仍走 OBJ：从 ZBrush 导出当前 Tool/SubTool OBJ，再通过 Plasticity WebSocket 上传。
+- `Open Log`：打开桥接日志。
 
 ## ZBrush 2022 安装
 
 ```powershell
 .\.venv\Scripts\python -m pip install -e .
 .\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-goz-app
 ```
 
-安装后源码位于：
+安装后插件源码位于：
 
 ```text
 C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt
 ```
 
-开发迭代时在 ZBrush 的 ZScript palette reload 这个 `.txt` 即可；不需要重启 ZBrush。
+GoZ import script 会复制到桥接目录；若已有实机编译的 `zbrush/PlasticityZBrushBridge_Import.zsc`，安装会优先复制 `.zsc`，否则复制 `.txt` 源码用于实机编译/验证。

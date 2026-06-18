@@ -5,12 +5,15 @@ import logging
 import os
 import struct
 import subprocess
+import time
 from pathlib import Path
 
+from .axis_conversion import plasticity_to_zbrush_mesh, zbrush_to_plasticity_mesh
 from .goz_binary import read_goz, write_goz
 from .goz_install import DEFAULT_ZBRUSH_EXE, install_goz_app
-from .goz_paths import APP_NAME, default_goz_paths, goz_path_text, object_base_path
+from .goz_paths import APP_NAME, OWNED_OBJECT_PREFIX, default_goz_paths, goz_path_text, object_base_path
 from .helper_commands import (
+    HelperResult,
     fetch_plasticity_mesh,
     helper_import_from_plasticity,
     helper_send_to_plasticity,
@@ -18,8 +21,12 @@ from .helper_commands import (
     run_with_result,
 )
 from .metadata import BridgeMetadata, load_metadata, save_metadata
+from .obj_io import MeshData
 from .paths import ensure_bridge_dir
 from .zplugin_install import install_result_json, install_zplugin
+
+DEFAULT_IMPORT_SCALE = 1.0
+DEFAULT_EXPORT_SCALE = 1.0
 
 
 def main() -> None:
@@ -47,6 +54,14 @@ def run_main(argv: list[str] | None = None) -> int:
     helper_import_cmd.add_argument("--tri-or-ngon", choices=["tri", "ngon"], default="tri")
     helper_import_cmd.add_argument("--import-as", choices=["tool", "subtool"], default="tool")
 
+    helper_goz_import_cmd = sub.add_parser("helper-import-from-plasticity-goz")
+    add_command_server_arg(helper_goz_import_cmd)
+    helper_goz_import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
+    helper_goz_import_cmd.add_argument("--zbrush-exe", type=Path, default=DEFAULT_ZBRUSH_EXE)
+    helper_goz_import_cmd.add_argument("--script", type=Path, default=None)
+    helper_goz_import_cmd.add_argument("--plasticity-to-zbrush-scale", type=float, default=DEFAULT_IMPORT_SCALE)
+    helper_goz_import_cmd.add_argument("--no-launch-zbrush", action="store_true")
+
     helper_send_cmd = sub.add_parser("helper-send-to-plasticity")
     add_command_server_arg(helper_send_cmd)
     helper_send_cmd.add_argument("--obj", type=Path, default=None)
@@ -68,9 +83,12 @@ def run_main(argv: list[str] | None = None) -> int:
     goz_import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
     goz_import_cmd.add_argument("--zbrush-exe", type=Path, default=DEFAULT_ZBRUSH_EXE)
     goz_import_cmd.add_argument("--script", type=Path, default=None)
+    goz_import_cmd.add_argument("--plasticity-to-zbrush-scale", type=float, default=DEFAULT_IMPORT_SCALE)
+    goz_import_cmd.add_argument("--no-launch-zbrush", action="store_true")
 
     goz_send_cmd = sub.add_parser("import-goz-to-plasticity")
     add_command_server_arg(goz_send_cmd)
+    goz_send_cmd.add_argument("--zbrush-to-plasticity-scale", type=float, default=DEFAULT_EXPORT_SCALE)
     goz_send_cmd.add_argument("args", nargs=argparse.REMAINDER)
 
     parse_cmd = sub.add_parser("parse-goz")
@@ -87,6 +105,20 @@ def run_main(argv: list[str] | None = None) -> int:
             bridge_dir,
             "import_from_plasticity",
             lambda: helper_import_from_plasticity(bridge_dir, server, args.quality, args.tri_or_ngon, args.import_as),
+        )
+    if args.command == "helper-import-from-plasticity-goz":
+        return run_with_result(
+            bridge_dir,
+            "import_from_plasticity_goz",
+            lambda: import_from_plasticity_goz(
+                server,
+                bridge_dir,
+                args.quality,
+                args.zbrush_exe,
+                args.script,
+                args.plasticity_to_zbrush_scale,
+                not args.no_launch_zbrush,
+            ),
         )
     if args.command == "helper-send-to-plasticity":
         return run_with_result(
@@ -109,9 +141,18 @@ def run_main(argv: list[str] | None = None) -> int:
             paths = install_goz_app(args.pixologic_dir, server=server, zbrush_exe=args.zbrush_exe)
             print(f"Installed GoZ app: {paths.app_dir}")
         elif args.command == "import-from-plasticity-goz":
-            import_from_plasticity_goz(server, bridge_dir, args.quality, args.zbrush_exe, args.script)
+            result = import_from_plasticity_goz(
+                server,
+                bridge_dir,
+                args.quality,
+                args.zbrush_exe,
+                args.script,
+                args.plasticity_to_zbrush_scale,
+                not args.no_launch_zbrush,
+            )
+            print(result.message)
         elif args.command == "import-goz-to-plasticity":
-            import_goz_to_plasticity(server, bridge_dir)
+            import_goz_to_plasticity(server, bridge_dir, args.zbrush_to_plasticity_scale)
         elif args.command == "parse-goz":
             mesh = read_goz(args.path)
             print(f"name={mesh.name} vertices={len(mesh.positions) // 3} faces={len(mesh.sizes)}")
@@ -145,34 +186,108 @@ def open_log(bridge_dir: Path) -> None:
         subprocess.Popen(["xdg-open", str(log_path)])
 
 
-def import_from_plasticity_goz(server: str, bridge_dir: Path, quality: str, zbrush_exe: Path, script: Path | None) -> None:
-    paths = default_goz_paths()
-    install_goz_app(server=server, zbrush_exe=zbrush_exe)
-    result = fetch_plasticity_mesh(server, quality, "tri")
-    base_path = object_base_path(paths, result.mesh.name)
-    goz_path = _append_suffix(base_path, ".GoZ")
-    write_goz(goz_path, result.mesh)
-    _append_suffix(base_path, ".ztn").write_text(goz_path_text(base_path), encoding="utf-8")
-    paths.object_list_path.write_text(goz_path_text(base_path) + "\n", encoding="utf-8")
-    _write_gob_variables(paths.project_dir)
+def import_from_plasticity_goz(
+    server: str,
+    bridge_dir: Path,
+    quality: str,
+    zbrush_exe: Path,
+    script: Path | None,
+    plasticity_to_zbrush_scale: float = DEFAULT_IMPORT_SCALE,
+    launch_zbrush: bool = True,
+) -> HelperResult:
+    total_start = time.perf_counter()
+    last_tick = total_start
 
-    metadata_path = bridge_dir / "bridge_metadata.json"
-    save_metadata(
-        metadata_path,
-        BridgeMetadata(
-            plasticity_filename=result.filename,
-            plasticity_stable_id=result.stable_id,
-            plasticity_version_id=result.version_id,
-            goz_application=APP_NAME,
-            goz_project_path=goz_path_text(paths.project_dir, trailing_slash=True),
-            last_goz_object=goz_path_text(goz_path),
-        ),
-    )
-    _launch_zbrush(zbrush_exe, script or _default_import_script())
-    logging.info("wrote goz=%s object_list=%s", goz_path, paths.object_list_path)
+    def bench(step: str) -> None:
+        nonlocal last_tick
+        now = time.perf_counter()
+        logging.info("bench import_goz step=%s delta_ms=%.1f total_ms=%.1f", step, (now - last_tick) * 1000, (now - total_start) * 1000)
+        last_tick = now
+
+    logging.info("bench import_goz start quality=%s launch_zbrush=%s server=%s", quality, launch_zbrush, server)
+    ready_path = bridge_dir / "import_from_plasticity_goz.ready"
+    ready_path.unlink(missing_ok=True)
+    bench("clear_ready")
+    lock = _GoZImportLock(bridge_dir / "import_from_plasticity_goz.lock")
+    with lock:
+        bench("lock_acquired")
+        paths = install_goz_app(server=server, zbrush_exe=zbrush_exe)
+        bench("install_goz_app")
+        _cleanup_owned_goz_artifacts(paths.project_dir)
+        bench("cleanup_owned_artifacts")
+        result = fetch_plasticity_mesh(server, quality, "tri")
+        bench("fetch_plasticity_mesh")
+        converted = _scale_mesh(plasticity_to_zbrush_mesh(result.mesh), plasticity_to_zbrush_scale)
+        bench("axis_scale_convert")
+        base_path = object_base_path(paths, converted.name)
+        goz_path = _append_suffix(base_path, ".GoZ")
+        ztn_path = _append_suffix(base_path, ".ztn")
+        object_list_text = goz_path_text(base_path) + "\n"
+
+        _atomic_write_goz(goz_path, converted)
+        bench("write_goz")
+        _atomic_write_text(ztn_path, goz_path_text(base_path))
+        _write_gob_variables(paths.project_dir)
+        _atomic_write_text(paths.object_list_path, object_list_text)
+        bench("write_goz_sidecars")
+        _require_nonempty(goz_path)
+        _require_nonempty(ztn_path)
+        _require_nonempty(paths.object_list_path)
+        bench("verify_artifacts")
+
+        script_path = script or _default_import_script()
+        if launch_zbrush:
+            _launch_zbrush(zbrush_exe, script_path)
+        else:
+            logging.info("skipped ZBrush launch; current ZPlugin will import written GoZ artifacts")
+
+        metadata_path = bridge_dir / "bridge_metadata.json"
+        save_metadata(
+            metadata_path,
+            BridgeMetadata(
+                plasticity_filename=result.filename,
+                plasticity_stable_id=result.stable_id,
+                plasticity_version_id=result.version_id,
+                last_operation="import_from_plasticity_goz",
+                goz_application=APP_NAME,
+                goz_project_path=goz_path_text(paths.project_dir, trailing_slash=True),
+                last_goz_object=goz_path_text(goz_path),
+            ),
+        )
+        vertex_count = len(converted.positions) // 3
+        face_count = len(converted.sizes)
+        logging.info(
+            "fetch ok filename=%s stable_id=%s version_id=%s quality=%s",
+            result.filename,
+            result.stable_id,
+            result.version_id,
+            quality,
+        )
+        logging.info(
+            "wrote goz=%s ztn=%s object_list=%s vertices=%s faces=%s bbox=%s axis=plasticity_z_up_to_zbrush_minus_y scale=%s script=%s",
+            goz_path,
+            ztn_path,
+            paths.object_list_path,
+            vertex_count,
+            face_count,
+            _bbox(converted),
+            plasticity_to_zbrush_scale,
+            script_path,
+        )
+        ready_path.write_text(goz_path_text(goz_path), encoding="utf-8")
+        bench("write_ready")
+        logging.info("bench import_goz complete total_ms=%.1f", (time.perf_counter() - total_start) * 1000)
+        message = "Wrote GoZ and launched ZBrush import" if launch_zbrush else "Wrote GoZ for current ZPlugin import"
+        return HelperResult(
+            ok=True,
+            operation="import_from_plasticity_goz",
+            obj_path=goz_path_text(goz_path),
+            message=message,
+            log_path=str(bridge_dir / "bridge.log"),
+        )
 
 
-def import_goz_to_plasticity(server: str, bridge_dir: Path) -> None:
+def import_goz_to_plasticity(server: str, bridge_dir: Path, zbrush_to_plasticity_scale: float = DEFAULT_EXPORT_SCALE) -> None:
     paths = default_goz_paths()
     metadata_path = bridge_dir / "bridge_metadata.json"
     metadata = load_metadata(metadata_path)
@@ -183,17 +298,26 @@ def import_goz_to_plasticity(server: str, bridge_dir: Path) -> None:
     last_goz = ""
     for index, base in enumerate(object_bases):
         goz_path = base if base.suffix.lower() == ".goz" else _append_suffix(base, ".GoZ")
-        mesh = read_goz(goz_path)
+        mesh = _scale_mesh(zbrush_to_plasticity_mesh(read_goz(goz_path)), zbrush_to_plasticity_scale)
         existing_id = metadata.plasticity_stable_id if index == 0 else 0
         stable_id, version_id = put_mesh(server, mesh, metadata.plasticity_filename or "ZBrush", existing_id)
         metadata.plasticity_filename = metadata.plasticity_filename or "ZBrush"
         metadata.plasticity_stable_id = stable_id
         metadata.plasticity_version_id = version_id
         metadata.zbrush_tool_name = mesh.name
+        metadata.last_operation = "import_goz_to_plasticity"
         metadata.goz_application = APP_NAME
         metadata.goz_project_path = goz_path_text(paths.project_dir, trailing_slash=True)
         metadata.last_goz_object = goz_path_text(goz_path)
         last_goz = str(goz_path)
+        logging.info(
+            "read goz=%s vertices=%s faces=%s bbox=%s axis=zbrush_minus_y_to_plasticity_z_up scale=%s",
+            goz_path,
+            len(mesh.positions) // 3,
+            len(mesh.sizes),
+            _bbox(mesh),
+            zbrush_to_plasticity_scale,
+        )
     save_metadata(metadata_path, metadata)
     logging.info("imported GoZ to Plasticity last_goz=%s metadata=%s", last_goz, metadata_path)
 
@@ -211,7 +335,11 @@ def _read_goz_object_bases(path: Path) -> list[Path]:
 def _default_import_script() -> Path:
     zsc = Path(__file__).resolve().parents[2] / "zbrush" / "PlasticityZBrushBridge_Import.zsc"
     if not zsc.exists():
-        raise FileNotFoundError(f"Compiled ZBrush import script not found: {zsc}")
+        raise FileNotFoundError(
+            "Compiled ZBrush import script not found. "
+            f"Expected {zsc}. Generate it in ZBrush from zbrush/PlasticityZBrushBridge_Import.txt "
+            "or pass --script with a verified import script path."
+        )
     return zsc
 
 
@@ -220,7 +348,8 @@ def _launch_zbrush(zbrush_exe: Path, script: Path) -> None:
         raise FileNotFoundError(f"ZBrush executable not found: {zbrush_exe}")
     if not script.exists():
         raise FileNotFoundError(f"ZBrush import script not found: {script}")
-    subprocess.Popen([str(zbrush_exe), str(script)], shell=True)
+    subprocess.Popen([str(zbrush_exe), str(script)])
+    logging.info("launched ZBrush exe=%s script=%s", zbrush_exe, script)
 
 
 def _write_gob_variables(project_dir: Path) -> None:
@@ -232,7 +361,87 @@ def _write_gob_variables(project_dir: Path) -> None:
         payload.extend(struct.pack("<2B", 0x00, 0x53))
         payload.extend(value.encode("utf-8"))
     payload.extend(struct.pack("<B", 0x00))
-    (project_dir / "GoB_variables.zvr").write_bytes(bytes(payload))
+    _atomic_write_bytes(project_dir / "GoB_variables.zvr", bytes(payload))
+
+
+def _cleanup_owned_goz_artifacts(project_dir: Path) -> None:
+    for pattern in (
+        f"{OWNED_OBJECT_PREFIX}*.GoZ",
+        f"{OWNED_OBJECT_PREFIX}*.ztn",
+        f"{OWNED_OBJECT_PREFIX}*.GoZ.tmp",
+        f"{OWNED_OBJECT_PREFIX}*.ztn.tmp",
+    ):
+        for path in project_dir.glob(pattern):
+            path.unlink()
+            logging.info("removed owned stale GoZ artifact=%s", path)
+
+
+def _atomic_write_goz(path: Path, mesh: MeshData) -> None:
+    tmp = Path(str(path) + ".tmp")
+    write_goz(tmp, mesh)
+    os.replace(tmp, path)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_bytes(payload)
+    os.replace(tmp, path)
+
+
+def _require_nonempty(path: Path) -> None:
+    if not path.exists():
+        raise FileNotFoundError(f"Required GoZ artifact missing: {path}")
+    if path.stat().st_size <= 0:
+        raise RuntimeError(f"Required GoZ artifact is empty: {path}")
+
+
+def _scale_mesh(mesh: MeshData, scale: float) -> MeshData:
+    if scale == 1.0:
+        return mesh
+    return MeshData(
+        name=mesh.name,
+        positions=[value * scale for value in mesh.positions],
+        indices=list(mesh.indices),
+        sizes=list(mesh.sizes),
+    )
+
+
+def _bbox(mesh: MeshData) -> dict[str, list[float]]:
+    if not mesh.positions:
+        return {"min": [], "max": []}
+    xs = mesh.positions[0::3]
+    ys = mesh.positions[1::3]
+    zs = mesh.positions[2::3]
+    return {"min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)]}
+
+
+class _GoZImportLock:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.fd: int | None = None
+
+    def __enter__(self) -> "_GoZImportLock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(self.fd, str(os.getpid()).encode("ascii"))
+        except FileExistsError as error:
+            raise RuntimeError(f"Another GoZ import helper is running or stale lock exists: {self.path}") from error
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        self.path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

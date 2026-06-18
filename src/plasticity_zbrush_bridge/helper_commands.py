@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, TypeVar
 
+from .axis_conversion import plasticity_to_zbrush_mesh, zbrush_to_plasticity_mesh
 from .metadata import BridgeMetadata, load_metadata, save_metadata
 from .obj_io import read_obj, write_obj
 from .plasticity_protocol import PlasticityClient, RefacetOptions, run
@@ -62,10 +63,12 @@ def run_with_result(bridge_dir: Path, operation: str, action: Callable[[], Helpe
 
 
 def helper_import_from_plasticity(bridge_dir: Path, server: str, quality: str, tri_or_ngon: str, import_as: str = "tool") -> HelperResult:
-    result = fetch_plasticity_mesh(server, quality, tri_or_ngon)
     obj_path = bridge_dir / "plasticity_to_zbrush.obj"
     metadata_path = bridge_dir / "bridge_metadata.json"
-    write_obj(obj_path, result.mesh)
+    obj_path.unlink(missing_ok=True)
+
+    result = fetch_plasticity_mesh(server, quality, tri_or_ngon)
+    write_obj(obj_path, plasticity_to_zbrush_mesh(result.mesh))
     save_metadata(
         metadata_path,
         BridgeMetadata(
@@ -89,7 +92,7 @@ def helper_send_to_plasticity(bridge_dir: Path, server: str, obj_path: Path | No
     source = obj_path or (bridge_dir / "zbrush_to_plasticity.obj")
     metadata_path = bridge_dir / "bridge_metadata.json"
     metadata = load_metadata(metadata_path)
-    mesh = read_obj(source)
+    mesh = zbrush_to_plasticity_mesh(read_obj(source))
     stable_id, version_id = put_mesh(server, mesh, metadata.plasticity_filename or "ZBrush", metadata.plasticity_stable_id)
     metadata.plasticity_filename = metadata.plasticity_filename or "ZBrush"
     metadata.plasticity_stable_id = stable_id

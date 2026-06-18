@@ -1,4 +1,4 @@
-> **Deprecated**: 本文档已废弃。GoZ 只保留为 experimental/fallback。当前主方案见 `docs/zplugin-implementation-spec.md`。
+> **Current reference**: GoZ import 已重新成为 `Import From Plasticity` 主链路；当前入口和收敛状态见 `docs/zplugin-implementation-spec.md`。
 
 # GoB-Based GoZ Implementation Spec
 

@@ -4,16 +4,18 @@
 
 1. 安装：`.\.venv\Scripts\python -m pip install -e .`
 2. 安装 ZPlugin：`.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin`
-3. 确认 Plasticity WebSocket server 已开启：`localhost:8980`
-4. ZBrush reload：`C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
+3. 安装 GoZ app：`.\.venv\Scripts\python -m plasticity_zbrush_bridge install-goz-app`
+4. 确认 Plasticity WebSocket server 已开启：`localhost:8980`
+5. ZBrush reload：`C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
 
-## Import From Plasticity
+## Plasticity To ZBrush
 
 1. 在 Plasticity 打开一个可见模型。
 2. ZBrush 打开 `Zplugin > Plasticity Bridge`。
 3. 点击 `Import From Plasticity`。
-4. 确认生成：`C:\Users\Public\Documents\PlasticityZBrushBridge\plasticity_to_zbrush.obj`
-5. 确认 mesh 出现在 ZBrush，且 UI 控件没有重叠。
+4. 确认 `bridge.log` 出现 fetch 成功、GoZ 写入、object list 写入、ZBrush import script 启动。
+5. 确认 `%PUBLIC%\Pixologic\GoZBrush\GoZ_ObjectList.txt` 指向最新 `PZB_*.GoZ`。
+6. 确认 mesh 作为当前 Tool 的 SubTool 导入 ZBrush。
 
 ## Send To Plasticity
 
@@ -25,7 +27,9 @@
 ## 排查入口
 
 - 日志：`C:\Users\Public\Documents\PlasticityZBrushBridge\bridge.log`
+- GoZ import result：`C:\Users\Public\Documents\PlasticityZBrushBridge\results\import_from_plasticity_goz.json`
+- OBJ send result：`C:\Users\Public\Documents\PlasticityZBrushBridge\results\send_to_plasticity.json`
 - metadata：`C:\Users\Public\Documents\PlasticityZBrushBridge\bridge_metadata.json`
-- 导入 OBJ：`plasticity_to_zbrush.obj`
-- 导出 OBJ：`zbrush_to_plasticity.obj`
-- UI 规范：`docs/zscript-ui-guidelines.md`
+- GoZ object list：`C:\Users\Public\Pixologic\GoZBrush\GoZ_ObjectList.txt`
+- GoZ artifacts：`C:\Users\Public\Pixologic\GoZProjects\Default\PZB_*.GoZ`
+- 导出 OBJ：`C:\Users\Public\Documents\PlasticityZBrushBridge\zbrush_to_plasticity.obj`

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -17,6 +18,7 @@ class ZPluginInstallResult:
     config_path: str
     helper_python: str
     helper_launcher: str
+    import_script_path: str
 
 
 def install_zplugin(
@@ -29,7 +31,8 @@ def install_zplugin(
     if not target_dir.exists():
         raise FileNotFoundError(f"ZBrush ZPlugs64 directory not found: {target_dir}")
 
-    source = Path(__file__).resolve().parents[2] / "zbrush" / "PlasticityZBrushBridge.txt"
+    project_zbrush_dir = Path(__file__).resolve().parents[2] / "zbrush"
+    source = project_zbrush_dir / "PlasticityZBrushBridge.txt"
     if not source.exists():
         raise FileNotFoundError(f"ZPlugin source not found: {source}")
 
@@ -38,17 +41,35 @@ def install_zplugin(
     bridge = ensure_bridge_dir(bridge_dir)
     helper = python_exe or Path(sys.executable)
     launcher = bridge / "bridge_helper.cmd"
-    launcher.write_text(f'@echo off\r\n"{helper}" -m plasticity_zbrush_bridge %*\r\n', encoding="utf-8")
+    invocation_log = bridge / "bridge_helper_invocations.log"
+    launcher.write_text(
+        f'@echo off\r\n'
+        f'echo %DATE% %TIME% cwd=%CD% args=%*>> "{invocation_log}"\r\n'
+        f'start "" /B "{helper}" -m plasticity_zbrush_bridge %* 1>> "{bridge / "bridge_helper_stdout.log"}" 2>> "{bridge / "bridge_helper_stderr.log"}"\r\n'
+        f'exit /b 0\r\n',
+        encoding="utf-8",
+    )
+
+    import_script = _install_import_script(project_zbrush_dir, bridge)
 
     target = target_dir / "PlasticityZBrushBridge.txt"
     plugin_text = source.read_text(encoding="utf-8").replace(
         "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\bridge_helper.cmd",
         str(launcher),
     )
+    plugin_text = plugin_text.replace(
+        "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\PlasticityZBrushBridge_Import.txt",
+        str(import_script),
+    )
     plugin_text = plugin_text.replace('[VarDef,server,"localhost:8980"]', f'[VarDef,server,"{server}"]')
     target.write_text(plugin_text, encoding="utf-8")
 
-    (bridge / "commands").mkdir(parents=True, exist_ok=True)
+    commands_dir = bridge / "commands"
+    commands_dir.mkdir(parents=True, exist_ok=True)
+    for stale_command in commands_dir.glob("*.cmd"):
+        stale_command.unlink()
+    _write_import_goz_wrappers(commands_dir, helper, server, import_script)
+    _write_open_log_wrapper(commands_dir, bridge)
     (bridge / "results").mkdir(parents=True, exist_ok=True)
     config = {
         "helper_python": str(helper),
@@ -57,10 +78,43 @@ def install_zplugin(
         "server": server,
         "bridge_dir": str(bridge),
         "plugin_source_path": str(target),
+        "import_script_path": str(import_script),
     }
     config_path = bridge / "plugin_config.json"
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-    return ZPluginInstallResult(str(target), str(config_path), str(helper), str(launcher))
+    return ZPluginInstallResult(str(target), str(config_path), str(helper), str(launcher), str(import_script))
+
+
+def _write_import_goz_wrappers(commands_dir: Path, helper: Path, server: str, import_script: Path) -> None:
+    for quality in ("low", "medium", "high"):
+        path = commands_dir / f"import_from_plasticity_goz_{quality}.cmd"
+        path.write_text(
+            f'@echo off\r\n'
+            f'echo %DATE% %TIME% cwd=%CD% quality={quality}>> "{commands_dir.parent / "bridge_helper_invocations.log"}"\r\n'
+            f'"{helper}" -m plasticity_zbrush_bridge helper-import-from-plasticity-goz --server {server} --quality {quality} --no-launch-zbrush --script "{import_script}" '
+            f'1>> "{commands_dir.parent / "bridge_helper_stdout.log"}" 2>> "{commands_dir.parent / "bridge_helper_stderr.log"}"\r\n',
+            encoding="utf-8",
+        )
+
+
+def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
+    path = commands_dir / "open_log.cmd"
+    log_path = bridge / "bridge.log"
+    path.write_text(
+        f'@echo off\r\n'
+        f'start "" notepad.exe "{log_path}"\r\n',
+        encoding="utf-8",
+    )
+
+
+def _install_import_script(project_zbrush_dir: Path, bridge: Path) -> Path:
+    zsc = project_zbrush_dir / "PlasticityZBrushBridge_Import.zsc"
+    source = zsc if zsc.exists() else project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
+    if not source.exists():
+        raise FileNotFoundError(f"ZBrush import script source not found: {source}")
+    target = bridge / source.name
+    shutil.copy2(source, target)
+    return target
 
 
 def _archive_legacy_plugin_files(target_dir: Path) -> None:

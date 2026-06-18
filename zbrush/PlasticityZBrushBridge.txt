@@ -6,19 +6,21 @@
 [ISubPalette,"ZPlugin:Plasticity Bridge"]
 
 [VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
-[VarDef,importObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\plasticity_to_zbrush.obj"]
 [VarDef,exportObj,"C:\Users\Public\Documents\PlasticityZBrushBridge\zbrush_to_plasticity.obj"]
 [VarDef,logPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\bridge.log"]
 [VarDef,bridgeCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\bridge_helper.cmd"]
+[VarDef,importScript,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt"]
+[VarDef,importLowCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\import_from_plasticity_goz_low.cmd"]
+[VarDef,importMediumCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\import_from_plasticity_goz_medium.cmd"]
+[VarDef,importHighCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\import_from_plasticity_goz_high.cmd"]
+[VarDef,openLogCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\open_log.cmd"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
-
-[ISlider,"ZPlugin:Plasticity Bridge:Quality",2,1,1,3,"1 Low, 2 Medium, 3 High",[VarSet,noop,0],0,260]
-[PD]
-[ISwitch,"ZPlugin:Plasticity Bridge:Faces Tri",1,"On = Tri, Off = Ngon",[VarSet,noop,0],[VarSet,noop,0],0,260]
-[PD]
-[ISwitch,"ZPlugin:Plasticity Bridge:Import As SubTool",0,"On = SubTool, Off = Tool",[VarSet,noop,0],[VarSet,noop,0],0,260]
-[PD]
+[VarDef,reportDuration,-1]
+[VarDef,maxObjects,128]
+[VarDef,PZBList(7),""]
+[VarDef,GoZProjectsPath,""]
+[VarDef,GoZBrushPath,""]
 
 [RoutineDef,QualityArg,
     [VarSet,quality,"medium"]
@@ -26,38 +28,125 @@
     [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 3,[VarSet,quality,"high"]]
 ,quality]
 
-[RoutineDef,FacesArg,
-    [VarSet,faces,"ngon"]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Faces Tri"] == 1,[VarSet,faces,"tri"]]
-,faces]
-
-[RoutineDef,ImportAsArg,
-    [VarSet,importAs,"tool"]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Import As SubTool"] == 1,[VarSet,importAs,"subtool"]]
-,importAs]
-
-[IButton,"ZPlugin:Plasticity Bridge:Import From Plasticity","Fetch visible Plasticity mesh and import OBJ",
-    [RoutineCall,QualityArg,quality]
-    [RoutineCall,FacesArg,faces]
-    [RoutineCall,ImportAsArg,importAs]
-    [ShellExecute,[StrMerge,bridgeCmd," helper-import-from-plasticity --server ",server," --quality ",quality," --tri-or-ngon ",faces," --import-as ",importAs]]
-    [If,[FileExists,importObj] == 1,
-        [If,[IGet,"ZPlugin:Plasticity Bridge:Import As SubTool"] == 1,
-            [If,[IGet,"Transform:Edit"] == 1,
-                [IPress,"Tool:SubTool:Insert"]
-                [IPress,"PopUp:PolyMesh3D"]
-            ]
-            [FileNameSetNext,importObj]
-            [IKeyPress,13,[IPress,"Tool:Import"]]
+[RoutineDef,PZBAdjustPath,
+    [VarDef,pathStr,""]
+    [Loop,999,
+        [VarSet,slashIndex,[StrFind,[StrFromAsc,92],pathStr]]
+        [If,[Val,slashIndex] > -1,
+            [VarSet,pathStr,[StrMerge,[StrExtract,pathStr,0,[Val,slashIndex - 1]],"/",[StrExtract,pathStr,[Val,slashIndex + 1],[StrLength,pathStr]]]]
         ,
-            [FileNameSetNext,importObj]
-            [IKeyPress,13,[IPress,"Tool:Import"]]
+            [LoopExit]
         ]
-        [IPress,"Transform:Fit"]
-        [Note,"Imported from Plasticity. Check bridge.log/results if stale.",,2]
-    ,
-        [Note,"Import OBJ not found yet. Check bridge.log/results.",,3]
     ]
+,pathStr]
+
+[RoutineDef,PZBResolveGoZPaths,
+    [VarSet,publicPath,[FileNameExtract,[FileNameResolvePath,"ZPUBLIC_ZPluginData/"],1]]
+    [RoutineCall,PZBAdjustPath,publicPath]
+    [VarSet,GoZProjectsPath,""]
+    [VarSet,GoZBrushPath,""]
+    [If,[ZBrushInfo,6],
+        [If,[StrFind,"Shared",publicPath] > -1,
+            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
+            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
+            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
+            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
+        ]
+    ,
+        [If,[StrFind,"Documents",publicPath] > -1,
+            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
+            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
+            [RoutineCall,PZBAdjustPath,GoZProjectsPath]
+            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
+            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
+            [RoutineCall,PZBAdjustPath,GoZBrushPath]
+        ]
+    ]
+]
+
+[RoutineDef,PZBImportGoZ,
+    [RoutineCall,PZBResolveGoZPaths]
+    [VarSet,variablesFile,[StrMerge,GoZProjectsPath,"GoB_variables.zvr"]]
+    [If,[FileExists,variablesFile],
+        [VarLoad,PZBList,variablesFile]
+        [VarSet,fileExtension,[StrMerge,PZBList(0),""]]
+        [VarSet,gozProjectPath,[StrMerge,PZBList(6),""]]
+    ,
+        [Note,"Plasticity import failed: GoB_variables.zvr not found.",,3]
+        [Exit]
+    ]
+
+    [VarSet,objectlistFile,[StrMerge,GoZBrushPath,"GoZ_ObjectList.txt"]]
+    [If,[FileExists,objectlistFile],
+        [MemCreateFromFile,PZB_ObjectList_InputMem,objectlistFile]
+    ,
+        [Note,"Plasticity import failed: GoZ_ObjectList.txt not found.",,3]
+        [Exit]
+    ]
+
+    [VarSet,objectMemIndex,0]
+    [VarDef,objectLineStr,""]
+    [If,[MemGetSize,PZB_ObjectList_InputMem],
+        [Loop,maxObjects,
+            [VarSet,lineBytes,[MemReadString,PZB_ObjectList_InputMem,objectLineStr,objectMemIndex,1]]
+            [VarDef,objectName,""]
+            [VarSet,objectName,[StrExtract,objectLineStr,[StrLength,gozProjectPath],lineBytes]]
+            [VarDef,objectPath,""]
+            [If,[ZBrushInfo,6],
+                [VarSet,objectPath,[StrMerge,"!:",gozProjectPath,objectName,fileExtension]]
+            ,
+                [VarSet,objectPath,[StrMerge,gozProjectPath,objectName,fileExtension]]
+            ]
+
+            [If,[FileExists,objectPath],
+                [If,[IGet,"Transform:Edit"] == 1,
+                    [IPress,"Tool:SubTool:Insert"]
+                    [IPress,"PopUp:PolyMesh3D"]
+                    [FileNameSetNext,objectPath]
+                    [IPress,"Tool:Import"]
+                ,
+                    [FileNameSetNext,objectPath]
+                    [IPress,"Tool:Import"]
+                    [CanvasClick,10,10,10,20]
+                    [IPress,"Transform:Edit"]
+                ]
+            ,
+                [Note,[StrMerge,"Plasticity import failed: missing ",objectPath],,3]
+                [Exit]
+            ]
+
+            [VarSet,objectMemIndex,objectMemIndex + lineBytes]
+            [If,objectMemIndex >= [MemGetSize,PZB_ObjectList_InputMem],
+                [IPress,"Transform:Fit"]
+                [Note,"Imported Plasticity mesh.",,2]
+                [LoopExit]
+            ]
+        ]
+    ,
+        [Note,"Plasticity import failed: empty GoZ_ObjectList.txt.",,3]
+    ]
+    [MemDelete,PZB_ObjectList_InputMem]
+]
+
+[ISlider,"ZPlugin:Plasticity Bridge:Quality",2,1,1,3,"1 Low, 2 Medium, 3 High",[VarSet,noop,0],0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Import From Plasticity","Fetch visible Plasticity mesh, write GoZ, then import it",
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] <= 1,
+        [ShellExecute,importLowCmd]
+    ,
+        [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 3,
+            [ShellExecute,importHighCmd]
+        ,
+            [ShellExecute,importMediumCmd]
+        ]
+    ]
+    [RoutineCall,PZBImportGoZ]
+,0,260]
+[PD]
+
+[IButton,"ZPlugin:Plasticity Bridge:Import Written GoZ","Diagnostic: import the GoZ artifacts already written by the helper",
+    [RoutineCall,PZBImportGoZ]
 ,0,260]
 [PD]
 
@@ -74,9 +163,6 @@
 [PD]
 
 [IButton,"ZPlugin:Plasticity Bridge:Open Log","Open bridge.log",
-    [ShellExecute,[StrMerge,"notepad ",logPath]]
+    [ShellExecute,openLogCmd]
 ,0,260]
 [PD]
-
-[IEnable,"ZPlugin:Plasticity Bridge:Faces Tri"]
-[IEnable,"ZPlugin:Plasticity Bridge:Import As SubTool"]

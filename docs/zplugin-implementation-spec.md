@@ -1,260 +1,127 @@
-# ZPlugin-Based Implementation Spec
+# ZPlugin / GoZ One-Shot Implementation Spec
 
-本文档是当前主方案，替代 `docs/goz-implementation-spec.md`。
+本文档是当前主方案。旧 OBJ import 方案已被 GoZ one-shot import 替代；`docs/goz-implementation-spec.md` 重新作为 GoZ 实现参考。
 
 ## 1. 结论
 
-主入口改为 ZBrush 2022 的 ZPlugin：
+主入口仍是 ZBrush 2022 的 ZPlugin：
 
 ```text
 C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge.txt
 ```
 
-GoZ 方案降级为参考和备用通道，不再作为主交互。
+`Import From Plasticity` 改为 GoB-style GoZ one-shot：ZScript 只启动 Python helper，helper 完成 fetch/write 后再启动 ZBrush import script。ZScript 不等待、不轮询、不导入 OBJ。
 
-## 2. 为什么不用 GoZ 做主方案
+`Send To Plasticity` 暂保留 OBJ 路线；只有实测原生 GoZ 能稳定导出 active subtool 后，才切到 GoZ receiver。
 
-GoZ 不适合当前需求：
+## 2. 目标
 
-- GoZ 只有一个全局按钮，不能明确区分 `ZBrush -> Plasticity` 和 `Plasticity -> ZBrush`。
-- GoZ 缺少参数 UI，不能在 ZBrush 内选择导入质量、tri/ngon、导入为 Tool/SubTool 等。
-- GoZ current app 是全局状态，容易和 Blender、其他 DCC 插件冲突。
-- 本项目需要双向一次性传输和可控参数，ZPlugin 更符合用户操作模型。
-
-## 3. 目标
-
-在 ZBrush 里提供一个明确面板：
+在 ZBrush 里提供明确面板：
 
 ```text
 ZPlugin:Plasticity Bridge
 ```
 
-第一版按钮和参数：
+按钮和参数：
 
 - `Import From Plasticity`
 - `Send To Plasticity`
 - `Quality`：Low / Medium / High
-- `Faces`：Tri / Ngon
-- `Import As`：Tool / SubTool
-- `Server`：默认 `localhost:8980`
 - `Open Log`
 
-不做 livelink / 实时同步。
+ZBrush 侧固定 `IMPORT_AS_SUBTOOL = TRUE`；不再提供 Tool/SubTool 或 n-gon import UI。
 
-## 4. 架构
-
-ZScript 只负责 ZBrush UI 和本地文件导入导出。
-Python helper 负责 Plasticity WebSocket、mesh 转换、metadata、日志。
-
-```mermaid
-flowchart LR
-  ZB[ZBrush ZPlugin UI] -->|命令文件/启动 helper| PY[Python helper]
-  PY -->|WebSocket| PL[Plasticity]
-  PY -->|OBJ artifacts| FS[Bridge artifacts]
-  ZB -->|Tool Import/Export OBJ| FS
-```
-
-## 5. 数据协议
-
-主协议改回 OBJ，因为它更适合当前第一版：
+## 3. Import From Plasticity 流程
 
 ```text
-%PUBLIC%/Documents/PlasticityZBrushBridge/plasticity_to_zbrush.obj
-%PUBLIC%/Documents/PlasticityZBrushBridge/zbrush_to_plasticity.obj
-%PUBLIC%/Documents/PlasticityZBrushBridge/bridge_metadata.json
-%PUBLIC%/Documents/PlasticityZBrushBridge/bridge.log
-%PUBLIC%/Documents/PlasticityZBrushBridge/commands/
-%PUBLIC%/Documents/PlasticityZBrushBridge/results/
+ZBrush ZPlugin button
+  -> ShellExecute helper-import-from-plasticity-goz
+  -> ZScript 结束
+  -> Python fetch Plasticity visible mesh
+  -> Python axis + scale 转换
+  -> Python 写 PZB_*.GoZ / PZB_*.ztn / GoB_variables.zvr
+  -> Python 原子替换 GoZ_ObjectList.txt
+  -> Python 启动 ZBrush.exe PlasticityZBrushBridge_Import.zsc/.txt
+  -> import script 同步导入 .GoZ 为 SubTool
 ```
 
-GoZ `.GoZ` 读写保留为实验能力，但不用于主链路。
+约束：
 
-## 6. Import From Plasticity 流程
+- helper 用独占 lock 防止重复点击互相覆盖。
+- 只清理 `PZB_*.GoZ`、`PZB_*.ztn` 和本插件临时文件；不清空 GoZ project 目录。
+- 写 artifacts 先写 `.tmp`，最后原子替换 `GoZ_ObjectList.txt`。
+- helper 启动 ZBrush 前确认 `.GoZ`、`.ztn`、`GoZ_ObjectList.txt` 均存在且非空。
+- 所有失败写 `bridge.log` 和 `results/import_from_plasticity_goz.json`。
 
-1. 用户在 ZBrush 插件点击 `Import From Plasticity`。
-2. ZScript 根据 UI 参数调用 Python helper：
-   - server
-   - quality
-   - tri/ngon
-   - import_as tool/subtool
-3. Python 从 Plasticity 拉取 visible mesh。
-4. Python 写：
-   - `plasticity_to_zbrush.obj`
-   - `bridge_metadata.json`
-   - `bridge.log`
-5. ZScript 等待 result 状态为 OK。
-6. ZScript 用 `FileNameSetNext` + `Tool:Import` 导入 OBJ。
-7. 根据 `Import As` 决定导入为新 Tool 或 SubTool。
-8. 执行 `Transform:Fit`。
+## 4. GoZ 文件
 
-## 7. Send To Plasticity 流程
-
-1. 用户在 ZBrush 插件点击 `Send To Plasticity`。
-2. ZScript 导出当前 Tool/SubTool 为：
+使用官方目录：
 
 ```text
-%PUBLIC%/Documents/PlasticityZBrushBridge/zbrush_to_plasticity.obj
+%PUBLIC%/Pixologic/GoZApps/PlasticityZBrushBridge/
+%PUBLIC%/Pixologic/GoZBrush/
+%PUBLIC%/Pixologic/GoZProjects/Default/
 ```
 
-3. ZScript 调 Python helper。
-4. Python 读取 OBJ。
-5. Python 读取 metadata，优先用 `plasticity_stable_id` 更新已有对象。
-6. Python 调 `PUT_SOME_1` 上传 Plasticity。
-7. Python 写 metadata 和 log。
-8. ZScript 显示成功/失败 Note。
+`GoZBrush/GoZ_Config.txt` 固定：
 
-## 8. CLI 设计
+```text
+PATH = "C:/Program Files/Pixologic/ZBrush 2022/ZBrush.exe"
+IMPORT_AS_SUBTOOL = TRUE
+SHOW_HELP_WINDOW = FALSE
+```
 
-保留现有命令，并新增/调整：
+每次写 GoZ global state 前记录旧值到 `bridge.log`。
+
+## 5. Script 策略
+
+项目维护源码：
+
+```text
+zbrush/PlasticityZBrushBridge_Import.txt
+```
+
+`.zsc` 不手写、不由 Python 假装生成。若项目内存在实机生成的 `PlasticityZBrushBridge_Import.zsc`，`install-zplugin` 优先复制 `.zsc`；否则复制 `.txt`，由实机 ZBrush 编译/验证。
+
+## 6. Send To Plasticity
+
+当前保持 OBJ：ZScript `Tool:Export` 当前 Tool/SubTool 到 `zbrush_to_plasticity.obj`，Python 解析 OBJ 后上传 Plasticity。
+
+GoZ receiver 已保留为 `import-goz-to-plasticity`，但切换前必须实测：
+
+- ZBrush 原生 GoZ 是否只导出 active subtool。
+- 自定义 ZPlugin 按钮是否能可靠触发原生 GoZ export。
+- receiver stale guard 是否能拒绝旧 `GoZ_ObjectList.txt`。
+
+## 7. CLI
 
 ```powershell
 plasticity-zbrush-bridge install-zplugin
-plasticity-zbrush-bridge helper-import-from-plasticity --quality medium --tri-or-ngon tri --server localhost:8980
-plasticity-zbrush-bridge helper-send-to-plasticity --server localhost:8980
-plasticity-zbrush-bridge open-log
-```
-
-旧 GoZ 命令保留但标记 experimental：
-
-```powershell
 plasticity-zbrush-bridge install-goz-app
-plasticity-zbrush-bridge import-from-plasticity-goz
+plasticity-zbrush-bridge helper-import-from-plasticity-goz --quality medium --server localhost:8980
+plasticity-zbrush-bridge helper-send-to-plasticity --server localhost:8980
 plasticity-zbrush-bridge import-goz-to-plasticity
-plasticity-zbrush-bridge parse-goz
+plasticity-zbrush-bridge parse-goz --path <file.GoZ>
 ```
 
-## 9. 新目录结构
+旧 `helper-import-from-plasticity` / `import-from-plasticity` 保留为 OBJ 路线，供回归排查，不再是插件 import 主链路。
 
-```text
-src/plasticity_zbrush_bridge/zplugin_install.py
-src/plasticity_zbrush_bridge/helper_commands.py
-zbrush/PlasticityZBrushBridge.txt
-```
+## 8. 验证
 
-`zbrush/PlasticityZBrushBridge.txt` 是源码，也是开发/安装入口。
-`.zsc` 不手写预编译；需要时由 ZBrush 从 `.txt` 源码生成。
-
-## 10. ZPlugin 安装
-
-`install-zplugin`：
-
-1. 检查 ZBrush 路径：
-
-```text
-C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64
-```
-
-2. 复制源码：
-
-```text
-zbrush/PlasticityZBrushBridge.txt
-```
-
-到：
-
-```text
-C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge.txt
-```
-
-3. 归档旧的错误 `.zsc` / 旧命名 `.txt`，避免 ZBrush 启动加载冲突。
-
-4. 写入 helper 配置：
-
-```text
-%PUBLIC%/Documents/PlasticityZBrushBridge/plugin_config.json
-```
-
-5. 在 ZBrush 的 ZScript palette reload `PlasticityZBrushBridge.txt`；开发迭代不需要重启 ZBrush。
-
-## 11. ZScript 实现要求
-
-必须兼容 ZBrush 2022。
-
-ZScript 负责：
-
-- 创建 ZPlugin 子面板和按钮。
-- 记录 UI 参数。
-- 导入 OBJ：`FileNameSetNext` + `Tool:Import`。
-- 导出 OBJ：`FileNameSetNext` + ZBrush 导出按钮。
-- 启动 Python helper。
-- 读取 result 文件并显示成功/失败。
-- UI 布局遵守 `docs/zscript-ui-guidelines.md`。
-
-不要在 ZScript 中实现 WebSocket 或复杂二进制协议。
-
-## 12. Helper/result 文件约定
-
-命令结果写 JSON，方便 ZScript 和 agent 排查：
-
-```json
-{
-  "ok": true,
-  "operation": "import_from_plasticity",
-  "obj_path": "C:/Users/Public/Documents/PlasticityZBrushBridge/plasticity_to_zbrush.obj",
-  "message": "Imported 1 mesh from Plasticity"
-}
-```
-
-失败时：
-
-```json
-{
-  "ok": false,
-  "operation": "send_to_plasticity",
-  "error": "Plasticity returned no visible mesh",
-  "log_path": "C:/Users/Public/Documents/PlasticityZBrushBridge/bridge.log"
-}
-```
-
-Python 不吞异常；写 result 前必须把完整 traceback 写入 `bridge.log`。
-
-## 13. Metadata
-
-继续使用：
-
-```json
-{
-  "plasticity_filename": "",
-  "plasticity_stable_id": 0,
-  "plasticity_version_id": 0,
-  "zbrush_tool_name": "",
-  "last_operation": "",
-  "last_obj_path": ""
-}
-```
-
-`plasticity_stable_id` 用于第二次发送时更新同一个 Plasticity object。
-
-## 14. 验证
-
-最小验证：
+自动验证：
 
 ```powershell
 .\.venv\Scripts\python -m compileall -q src
 .\.venv\Scripts\python -m unittest discover -s tests -v
-.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-goz-app
 ```
 
 实机验证：
 
-1. 在 ZBrush reload `PlasticityZBrushBridge.txt`。
-2. 打开 `ZPlugin:Plasticity Bridge`，确认控件不重叠。
-3. Plasticity 打开可见模型。
-4. 点击 `Import From Plasticity`。
-5. ZBrush 出现 mesh。
-6. 修改 ZBrush mesh。
-7. 点击 `Send To Plasticity`。
-8. Plasticity 中对象被创建或更新。
-9. 检查 `bridge.log` 和 result JSON。
-
-## 15. 第一阶段任务
-
-1. 实现 `install-zplugin`。
-2. 写最小 ZPlugin：两个按钮 + 三个参数。
-3. 实现 helper result JSON。
-4. 实现 `helper-import-from-plasticity`。
-5. 实现 ZScript 导入 OBJ。
-6. 实现 ZScript 导出 OBJ。
-7. 实现 `helper-send-to-plasticity`。
-8. 实机验证 ZBrush 2022 加载和双向 OBJ 闭环。
-9. 再决定是否删除或保留 GoZ experimental 代码。
+1. ZBrush reload `PlasticityZBrushBridge.txt`。
+2. Plasticity 打开可见模型。
+3. 点击 `Import From Plasticity`。
+4. `bridge.log` 出现 fetch 成功、GoZ 写入、object list 写入、ZBrush import script 启动。
+5. `GoZ_ObjectList.txt` 指向最新 `PZB_*.GoZ`。
+6. ZBrush 中导入为当前 Tool 的 SubTool。
+7. 点击 `Send To Plasticity`，确认 OBJ 路线仍能上传当前 mesh。

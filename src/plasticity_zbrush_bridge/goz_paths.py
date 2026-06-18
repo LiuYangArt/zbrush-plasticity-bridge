@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import os
@@ -8,6 +7,7 @@ from pathlib import Path
 
 APP_NAME = "PlasticityZBrushBridge"
 PROJECT_NAME = "Default"
+OWNED_OBJECT_PREFIX = "PZB_"
 INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 
@@ -80,8 +80,13 @@ def sanitize_object_name(name: str) -> str:
     return cleaned or "mesh"
 
 
+def owned_object_name(name: str) -> str:
+    cleaned = sanitize_object_name(name)
+    return cleaned if cleaned.startswith(OWNED_OBJECT_PREFIX) else f"{OWNED_OBJECT_PREFIX}{cleaned}"
+
+
 def object_base_path(paths: GoZPaths, object_name: str) -> Path:
-    return paths.project_dir / sanitize_object_name(object_name)
+    return paths.project_dir / owned_object_name(object_name)
 
 
 def goz_path_text(path: Path, trailing_slash: bool = False) -> str:

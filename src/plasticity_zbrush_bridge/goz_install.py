@@ -1,6 +1,6 @@
-
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
@@ -22,16 +22,19 @@ def install_goz_app(
     paths.app_info_path.write_text(_goz_info(), encoding="utf-8")
     paths.app_config_path.write_text(f'PATH = "{goz_path_text(paths.receiver_cmd_path)}"\n', encoding="utf-8")
     paths.app_icon_path.write_text(_placeholder_xpm(), encoding="utf-8")
-    paths.application_path.write_text(APP_NAME, encoding="utf-8")
-    paths.project_path_file.write_text(goz_path_text(paths.project_dir, trailing_slash=True), encoding="utf-8")
+    _write_global_text(paths.application_path, APP_NAME)
+    _write_global_text(paths.project_path_file, goz_path_text(paths.project_dir, trailing_slash=True))
 
     zbrush = zbrush_exe or DEFAULT_ZBRUSH_EXE
-    if zbrush.exists():
-        paths.zbrush_config_path.write_text(
-            f'PATH = "{goz_path_text(zbrush)}"\nIMPORT_AS_SUBTOOL = TRUE\nSHOW_HELP_WINDOW = TRUE\n',
-            encoding="utf-8",
-        )
+    zbrush_config = f'PATH = "{goz_path_text(zbrush)}"\nIMPORT_AS_SUBTOOL = TRUE\nSHOW_HELP_WINDOW = FALSE\n'
+    _write_global_text(paths.zbrush_config_path, zbrush_config)
     return paths
+
+
+def _write_global_text(path: Path, text: str) -> None:
+    old = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    logging.info("GoZ global write path=%s old=%r new=%r", path, old, text)
+    path.write_text(text, encoding="utf-8")
 
 
 def _write_receiver_cmd(path: Path, python_exe: Path, server: str) -> None:
@@ -56,26 +59,26 @@ def _goz_info() -> str:
 
 
 def _placeholder_xpm() -> str:
-    return '''/* XPM */
+    return """/* XPM */
 static char * GoZBrush_xpm[] = {
-"16 16 3 1",
-"  c None",
-". c #202020",
-"+ c #58D1FF",
-"................",
-".++++++++++++++.",
-".+............+.",
-".+.++++++++++.+.",
-".+.+........+.+.",
-".+.+.++++++.+.+.",
-".+.+.+....+.+.+.",
-".+.+.+.++.+.+.+.",
-".+.+.+.++.+.+.+.",
-".+.+.+....+.+.+.",
-".+.+.++++++.+.+.",
-".+.+........+.+.",
-".+.++++++++++.+.",
-".+............+.",
-".++++++++++++++.",
-"................"};
-'''
+\"16 16 3 1\",
+\"  c None\",
+\". c #202020\",
+\"+ c #58D1FF\",
+\"................\",
+\".++++++++++++++.\",
+\".+............+.\",
+\".+.++++++++++.+.\",
+\".+.+........+.+.\",
+\".+.+.++++++.+.+.\",
+\".+.+.+....+.+.+.\",
+\".+.+.+.++.+.+.+.\",
+\".+.+.+.++.+.+.+.\",
+\".+.+.+....+.+.+.\",
+\".+.+.++++++.+.+.\",
+\".+.+........+.+.\",
+\".+.++++++++++.+.\",
+\".+............+.\",
+\".++++++++++++++.\",
+\"................\"};
+"""

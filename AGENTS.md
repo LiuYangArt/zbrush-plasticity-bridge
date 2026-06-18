@@ -48,18 +48,19 @@ python -m venv .venv
 - ZScript 必须兼容 ZBrush 2022，避免使用新版本未知命令。
 - 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
 - UI 重叠/布局问题记录在 `docs/postmortem-zplugin-ui-layout.md`。
+- zscript command list: @docs/ZScriptCommandsList.txt
 - 官方文档： https://help.maxon.net/zbr/en-us/Content/html/user-guide/customizing-zbrush/zscripting/command-reference/command-reference.html
 
 ## 参考项目
-plasticity blender bridge
+- plasticity blender bridge
 D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-main
-
+- plasticity blender bridge gamedev version
 D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\scripts\addons\plasticity-blender-addon-gamedev
 
 https://github.com/User129863/plasticity-blender-addon-gamedev
 
-blender goz 插件
+- blender goz 插件
 D:\SF_ArtVault\ArtPresets\Blender\BlenderConfig\extensions\user_default\gob
 
-Zbrush 安装路径
+- Zbrush 安装路径
 C:\Program Files\Pixologic\ZBrush 2022

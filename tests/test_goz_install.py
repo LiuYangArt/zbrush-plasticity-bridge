@@ -15,6 +15,8 @@ class GoZInstallTests(unittest.TestCase):
             self.assertTrue(paths.app_icon_path.exists())
             self.assertEqual(paths.application_path.read_text(encoding="utf-8"), "PlasticityZBrushBridge")
             self.assertIn("GoZProjects/Default/", paths.project_path_file.read_text(encoding="utf-8"))
+            self.assertIn("IMPORT_AS_SUBTOOL = TRUE", paths.zbrush_config_path.read_text(encoding="utf-8"))
+            self.assertIn("SHOW_HELP_WINDOW = FALSE", paths.zbrush_config_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
