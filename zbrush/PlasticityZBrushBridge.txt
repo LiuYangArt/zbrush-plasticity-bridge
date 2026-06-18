@@ -129,27 +129,6 @@
     ]
 ,pzbIsPlasticityResult]
 
-[RoutineDef,PZBHasPlasticitySubTools,
-    [VarSet,pzbHasPlasticityResult,0]
-    [If,[IGet,"Transform:Edit"] == 1,
-        [VarSet,pzbHasOriginalID,[SubToolGetID]]
-        [VarSet,pzbHasCount,[SubToolGetCount]]
-        [Loop,pzbHasCount,
-            [SubToolSelect,n]
-            [VarSet,pzbHasThisSubTool,0]
-            [RoutineCall,PZBIsPlasticitySubTool,pzbHasThisSubTool]
-            [If,pzbHasThisSubTool == 1,
-                [VarSet,pzbHasPlasticityResult,1]
-                [LoopExit]
-            ]
-        ,n]
-        [VarSet,pzbHasOriginalIndex,[SubToolLocate,pzbHasOriginalID]]
-        [If,pzbHasOriginalIndex > -1,
-            [SubToolSelect,pzbHasOriginalIndex]
-        ]
-    ]
-,pzbHasPlasticityResult]
-
 [RoutineDef,PZBEnsureActiveInPlasticityFolder,
     [RoutineCall,PZBShowSubToolFolders]
     [VarSet,pzbMoveIntoResult,0]
@@ -187,6 +166,7 @@
 
 [RoutineDef,PZBCollectStableIDs,
     [VarSet,pzbStableIDsText,""]
+    [VarSet,pzbHasPlasticityResult,0]
     [If,[IGet,"Transform:Edit"] == 1,
         [VarSet,pzbCollectOriginalID,[SubToolGetID]]
         [VarSet,pzbCollectCount,[SubToolGetCount]]
@@ -197,10 +177,16 @@
             [VarSet,pzbCollectStableID,0]
             [RoutineCall,PZBStableIDFromObjectName,pzbCollectName,pzbCollectStableID]
             [If,pzbCollectStableID > 0,
+                [VarSet,pzbHasPlasticityResult,1]
                 [If,[StrLength,pzbStableIDsText] > 0,
                     [VarSet,pzbStableIDsText,[StrMerge,pzbStableIDsText,",",pzbCollectStableID]]
                 ,
                     [VarSet,pzbStableIDsText,pzbCollectStableID]
+                ]
+            ,
+                [VarSet,pzbCollectFolder,[SubToolGetFolderName]]
+                [If,[StrFind,"Plasticity",pzbCollectFolder] > -1,
+                    [VarSet,pzbHasPlasticityResult,1]
                 ]
             ]
         ,pzbCollectIndex]
@@ -209,7 +195,7 @@
             [SubToolSelect,pzbCollectOriginalIndex]
         ]
     ]
-,pzbStableIDsText]
+,pzbStableIDsText,pzbHasPlasticityResult]
 
 [RoutineDef,PZBImportGoZ,
     [RoutineCall,PZBResolveGoZPaths]
@@ -311,9 +297,8 @@
         [VarSet,importOriginalFolder,[SubToolGetFolderName]]
     ]
     [VarSet,hasPlasticitySubTools,0]
-    [RoutineCall,PZBHasPlasticitySubTools,hasPlasticitySubTools]
     [VarSet,zbrushStableIDs,""]
-    [RoutineCall,PZBCollectStableIDs,zbrushStableIDs]
+    [RoutineCall,PZBCollectStableIDs,zbrushStableIDs,hasPlasticitySubTools]
     [VarSet,importStart,[ZBrushInfo,2]]
     [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs],0]]
     [VarSet,importAfterCall,[ZBrushInfo,2]]

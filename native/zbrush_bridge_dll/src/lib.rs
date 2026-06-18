@@ -688,10 +688,11 @@ fn import_from_plasticity(
         });
     }
 
-    atomic_write_text(&paths.object_list_path, &object_list)?;
-    if incremental_plan.import_count() > 0 {
-        require_nonempty(&paths.object_list_path)?;
-    }
+    write_import_object_list(
+        &paths.object_list_path,
+        &object_list,
+        incremental_plan.import_count(),
+    )?;
 
     let mut metadata = previous_metadata;
     metadata.plasticity_filename = filename.clone();
@@ -1239,6 +1240,20 @@ fn write_import_incremental_plan(
     Ok(())
 }
 
+fn write_import_object_list(
+    object_list_path: &Path,
+    object_list: &str,
+    import_count: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if import_count > 0 {
+        atomic_write_text(object_list_path, object_list)?;
+        require_nonempty(object_list_path)?;
+    } else {
+        remove_file_if_exists(object_list_path)?;
+    }
+    Ok(())
+}
+
 fn write_import_subtool_actions(
     bridge_dir: &Path,
     mode: &str,
@@ -1775,8 +1790,8 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 mod tests {
     use super::{
         build_import_incremental_plan, is_different_plasticity_file, owned_goz_file_stem,
-        sanitize_zbrush_subtool_name, write_import_subtool_actions, ImportMeshResult,
-        ImportedObjectMetadata, MeshData,
+        sanitize_zbrush_subtool_name, write_import_object_list, write_import_subtool_actions,
+        ImportMeshResult, ImportedObjectMetadata, MeshData,
     };
 
     #[test]
@@ -1821,6 +1836,21 @@ mod tests {
         assert_eq!(plan.added, vec![40]);
         assert_eq!(plan.deleted, vec![30]);
         assert_eq!(plan.import_count(), 2);
+    }
+
+    #[test]
+    fn delete_only_import_removes_empty_goz_object_list() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-object-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(&bridge_dir).unwrap();
+        let object_list_path = bridge_dir.join("GoZ_ObjectList.txt");
+        std::fs::write(&object_list_path, "stale\n").unwrap();
+
+        write_import_object_list(&object_list_path, "", 0).unwrap();
+
+        assert!(!object_list_path.exists());
+        let _ = std::fs::remove_dir_all(&bridge_dir);
     }
 
     #[test]

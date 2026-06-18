@@ -263,26 +263,21 @@
         ]
     ]
 
-    [RoutineDef,PZBMovePlasticitySubToolsIntoFolder,
+    [RoutineDef,PZBMoveImportedSubToolsIntoFolder,
         [If,[IGet,"Transform:Edit"] == 1,
             [VarSet,pzbFolderOriginalID,[SubToolGetID]]
-            [Loop,maxObjects,
-                [VarSet,pzbFolderMovedThisPass,0]
-                [VarSet,pzbFolderScanCount,[SubToolGetCount]]
-                [Loop,pzbFolderScanCount,
-                    [SubToolSelect,pzbFolderScanIndex]
+            [Loop,pzbImportedCount,
+                [VarSet,pzbImportedID,PZBImportedSubToolIDs(pzbImportedIndex)]
+                [VarSet,pzbImportedIndexNow,[SubToolLocate,pzbImportedID]]
+                [If,pzbImportedIndexNow > -1,
+                    [SubToolSelect,pzbImportedIndexNow]
                     [VarSet,pzbNeedsFolder,0]
                     [RoutineCall,PZBNeedsPlasticityFolder,pzbNeedsFolder]
                     [If,pzbNeedsFolder == 1,
                         [RoutineCall,PZBEnsureActiveInPlasticityFolder]
-                        [VarSet,pzbFolderMovedThisPass,1]
-                        [LoopExit]
                     ]
-                ,pzbFolderScanIndex]
-                [If,pzbFolderMovedThisPass == 0,
-                    [LoopExit]
                 ]
-            ]
+            ,pzbImportedIndex]
             [VarSet,pzbFolderOriginalIndex,[SubToolLocate,pzbFolderOriginalID]]
             [If,pzbFolderOriginalIndex > -1,
                 [SubToolSelect,pzbFolderOriginalIndex]
@@ -339,6 +334,7 @@
 
     [VarSet,objectMemIndex,0]
     [VarSet,pzbImportedCount,0]
+    [VarDef,PZBImportedSubToolIDs(128),0]
     [VarDef,objectLineStr,""]
 
     [If,[MemGetSize,PZB_ObjectList_InputMem],
@@ -379,6 +375,7 @@
                     [IPress,"Tool:Import"]
                     [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|imported_as_subtool object=",objectName," subtool_id=",[SubToolGetID]],0]]
                 ]
+                [VarSet,PZBImportedSubToolIDs(pzbImportedCount),[SubToolGetID]]
                 [VarSet,pzbImportedCount,pzbImportedCount + 1]
                 [VarSet,pzbObjectName,objectName]
                 [VarSet,pzbStableID,0]
@@ -411,7 +408,7 @@
             ]
         ]
         [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|before_folder imported=",pzbImportedCount],0]]
-        [RoutineCall,PZBMovePlasticitySubToolsIntoFolder]
+        [RoutineCall,PZBMoveImportedSubToolsIntoFolder]
         [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|after_folder imported=",pzbImportedCount],0]]
         [IPress,"Transform:Fit"]
         [Note,[StrMerge,"Imported ",pzbImportedCount," Plasticity mesh(es)."],,2]

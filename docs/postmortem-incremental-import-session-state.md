@@ -209,3 +209,24 @@ cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
 
 Manual check: reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`, change one Plasticity object and delete one Plasticity object, then import. The log should no longer contain `delete_stable_failed_no_count_change`, and stale SubTools should be gone.
 
+## Follow-up: Delete-only Import Opened Empty GoZ ObjectList
+
+### Symptom
+
+After deleting one Plasticity object, ZBrush import showed `Unable To Open File C:/Users/Public/Pixologic/GoZBrush/GoZ_ObjectList`.
+
+### Root Cause
+
+Rust wrote an empty `GoZ_ObjectList.txt` when the incremental plan had `import_count = 0` and `deleted > 0`. ZScript still tried to load that object list, and ZBrush treated the empty GoZ list as an open-file failure.
+
+### Fix
+
+`pzb_import_from_plasticity` now writes `GoZ_ObjectList.txt` only when there are meshes to import. Delete-only plans remove the object list, while `import_subtool_actions.txt` still drives the ZBrush-side deletion.
+
+### Verification
+
+- `cargo fmt --manifest-path native/zbrush_bridge_dll/Cargo.toml --check`
+- `cargo test --manifest-path native/zbrush_bridge_dll/Cargo.toml`
+- `cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml`
+- `python -m plasticity_zbrush_bridge install-zplugin`
+
