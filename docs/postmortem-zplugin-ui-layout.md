@@ -135,3 +135,17 @@ ZScript has no native Blender-style enum buttons here, so `Facet Type` remains a
 #### Fix
 
 内部控件路径恢复短名：`Edge Chord`、`Edge Angle`、`Face Plane`、`Face Angle`。tooltip/顺序继续按 Plasticity Blender gamedev 的命名展示为 Tolerance 参数。
+
+### 2026-06-18 Refacet custom control IGet failure
+
+#### Symptom
+
+`Refacet Current` 继续在 ZScript 层报错：`Incorrect type of variable input/output`，错误点为 `[IGet,"ZPlugin:Plasticity Bridge:Refacet:Edge Angle"]`。`bridge.log` 没有 Refacet 记录，说明失败发生在 DLL 调用前。
+
+#### Root cause
+
+ZBrush 2022 对插件子面板里的自定义 Refacet `ISlider` 在按钮执行路径中 `IGet` 不稳定；缩短控件路径只能改变失败位置，不能解决按钮构造参数时直接读取自定义控件的问题。
+
+#### Fix
+
+为全部 Refacet 参数增加 `VarDef` 状态变量，slider/switch 回调负责更新变量；`PZBBuildRefacetArgs` 只读取变量，不再 `IGet` Refacet 自定义控件。
