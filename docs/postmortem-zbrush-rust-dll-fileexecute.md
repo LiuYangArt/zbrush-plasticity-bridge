@@ -23,9 +23,9 @@ ZBrush 2022 的 `[ShellExecute]` 存在固定返回延迟；瓶颈不在 Python�
   - `[FileExecute,rustDllPath,"pzb_send_to_plasticity",...]`
   - Rust 读 OBJ、做 OBJ 轴转换、通过 WebSocket 调 Plasticity `PUT_SOME_1`、写 metadata/result/log。
 - DLL 安装到标准插件资源目录：
-  `C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll`
+  `ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll`
 - 运行时 artifacts 继续放：
-  `%PUBLIC%/Documents/PlasticityZBrushBridge`
+  `%PUBLIC%/Documents/ZBrushData2022/ZPluginData/PlasticityZBrushBridge`
 
 ## 事故：旧 DLL 被锁
 
@@ -37,7 +37,7 @@ ZBrush 2022 的 `[ShellExecute]` 存在固定返回延迟；瓶颈不在 Python�
 
 - 不要用 Rust exe 替代 Python helper 来解决启动慢；只要还是 `[ShellExecute]`，固定延迟仍在。
 - 性能敏感按钮优先评估 `[FileExecute]` DLL。
-- DLL 只放插件资源目录；OBJ、metadata、log、results 仍放 Public Documents。
+- DLL 只放插件资源目录；OBJ、metadata、log、results 放 `%PUBLIC%/Documents/ZBrushData2022/ZPluginData/PlasticityZBrushBridge`。
 - 每个 DLL 导出必须有可机器验证的 ping/result/log。
 - 安装后验证实际插件文本里的 `rustDllPath` 和 DLL export table。
 

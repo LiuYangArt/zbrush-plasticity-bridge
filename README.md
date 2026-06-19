@@ -20,4 +20,16 @@ ZBrush 2022 插件：在 ZBrush 内提供三个按钮：
 C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt
 ```
 
+插件 DLL 位于：
+
+```text
+ZStartup\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll
+```
+
+桥接运行时目录位于：
+
+```text
+%PUBLIC%\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge
+```
+
 GoZ import script 会复制到桥接目录；若已有实机编译的 `zbrush/PlasticityZBrushBridge_Import.zsc`，安装会优先复制 `.zsc`，否则复制 `.txt` 源码用于实机编译/验证。

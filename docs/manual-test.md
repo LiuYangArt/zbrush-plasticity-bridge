@@ -26,10 +26,10 @@
 
 ## 排查入口
 
-- 日志：`C:\Users\Public\Documents\PlasticityZBrushBridge\bridge.log`
-- GoZ import result：`C:\Users\Public\Documents\PlasticityZBrushBridge\results\import_from_plasticity_goz.json`
-- OBJ send result：`C:\Users\Public\Documents\PlasticityZBrushBridge\results\send_to_plasticity.json`
-- metadata：`C:\Users\Public\Documents\PlasticityZBrushBridge\bridge_metadata.json`
+- 日志：`C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\bridge.log`
+- GoZ import result：`C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\results\import_from_plasticity_goz.json`
+- OBJ send result：`C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\results\send_to_plasticity.json`
+- metadata：`C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\bridge_metadata.json`
 - GoZ object list：`C:\Users\Public\Pixologic\GoZBrush\GoZ_ObjectList.txt`
 - GoZ artifacts：`C:\Users\Public\Pixologic\GoZProjects\Default\PZB_*.GoZ`
-- 导出 OBJ：`C:\Users\Public\Documents\PlasticityZBrushBridge\zbrush_to_plasticity.obj`
+- 导出 OBJ：`C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\zbrush_to_plasticity.obj`

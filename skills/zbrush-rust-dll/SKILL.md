@@ -14,8 +14,8 @@ Use this with `skills/zbrush-zscript-ui` when a ZScript button or routine change
 3. Keep ZBrush-owned operations in ZScript. Example: current Tool/SubTool OBJ export still belongs in ZScript; the DLL processes the exported file.
 4. Build the DLL from `native/zbrush_bridge_dll`.
 5. Install the DLL into the ZBrush plugin resource folder, not the runtime bridge folder:
-   `C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll`
-6. Keep runtime files in `%PUBLIC%/Documents/PlasticityZBrushBridge`: OBJ, metadata, logs, results.
+   `ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll`
+6. Keep runtime files in `%PUBLIC%/Documents/ZBrushData2022/ZPluginData/PlasticityZBrushBridge`: OBJ, metadata, logs, results.
 7. Verify the installed DLL export table contains the requested routine before asking for ZBrush testing.
 
 ## ABI Pattern
@@ -58,7 +58,7 @@ cargo build --release --manifest-path native/zbrush_bridge_dll/Cargo.toml
 
 Then verify:
 
-- Installed plugin text points `rustDllPath` to `ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll`.
+- Installed plugin text points `rustDllPath` to `ZBRUSH_ZSTARTUP/ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll`.
 - Installed DLL exports the expected routine name.
 - ZBrush reloads the `.txt` plugin source and the button reports a positive result.
 
@@ -66,5 +66,5 @@ Then verify:
 
 - ZBrush locks loaded DLLs. If copying over the installed DLL fails, close ZBrush or install before reload.
 - A stale DLL causes ZBrush “routine not found” even when the source Rust crate exports the function.
-- Public Documents is for runtime artifacts, not plugin DLLs.
+- `%PUBLIC%/Documents/ZBrushData2022/ZPluginData/PlasticityZBrushBridge` is for runtime artifacts, not plugin DLLs.
 - `[FileExecute]` is synchronous; long mesh processing will still block ZBrush for real work time.
