@@ -43,7 +43,7 @@ def run_main(argv: list[str] | None = None) -> int:
 
     import_cmd = sub.add_parser("import-from-plasticity")
     add_command_server_arg(import_cmd)
-    import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
+    import_cmd.add_argument("--quality", choices=["low", "medium", "normal", "high", "ultra", "extreme"], default="medium")
     import_cmd.add_argument("--tri-or-ngon", choices=["tri", "ngon"], default="tri")
 
     send_cmd = sub.add_parser("send-to-plasticity")
@@ -52,13 +52,13 @@ def run_main(argv: list[str] | None = None) -> int:
 
     helper_import_cmd = sub.add_parser("helper-import-from-plasticity")
     add_command_server_arg(helper_import_cmd)
-    helper_import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
+    helper_import_cmd.add_argument("--quality", choices=["low", "medium", "normal", "high", "ultra", "extreme"], default="medium")
     helper_import_cmd.add_argument("--tri-or-ngon", choices=["tri", "ngon"], default="tri")
     helper_import_cmd.add_argument("--import-as", choices=["tool", "subtool"], default="tool")
 
     helper_goz_import_cmd = sub.add_parser("helper-import-from-plasticity-goz")
     add_command_server_arg(helper_goz_import_cmd)
-    helper_goz_import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
+    helper_goz_import_cmd.add_argument("--quality", choices=["low", "medium", "normal", "high", "ultra", "extreme"], default="medium")
     helper_goz_import_cmd.add_argument("--zbrush-exe", type=Path, default=DEFAULT_ZBRUSH_EXE)
     helper_goz_import_cmd.add_argument("--script", type=Path, default=None)
     helper_goz_import_cmd.add_argument("--plasticity-to-zbrush-scale", type=float, default=DEFAULT_IMPORT_SCALE)
@@ -83,7 +83,7 @@ def run_main(argv: list[str] | None = None) -> int:
 
     goz_import_cmd = sub.add_parser("import-from-plasticity-goz")
     add_command_server_arg(goz_import_cmd)
-    goz_import_cmd.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
+    goz_import_cmd.add_argument("--quality", choices=["low", "medium", "normal", "high", "ultra", "extreme"], default="medium")
     goz_import_cmd.add_argument("--zbrush-exe", type=Path, default=DEFAULT_ZBRUSH_EXE)
     goz_import_cmd.add_argument("--script", type=Path, default=None)
     goz_import_cmd.add_argument("--plasticity-to-zbrush-scale", type=float, default=DEFAULT_IMPORT_SCALE)

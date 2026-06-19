@@ -111,7 +111,7 @@ def helper_send_to_plasticity(bridge_dir: Path, server: str, obj_path: Path | No
 
 
 def fetch_plasticity_mesh(server: str, quality: str, tri_or_ngon: str):
-    tolerance = {"low": 0.05, "medium": 0.01, "high": 0.002}[quality]
+    tolerance = {"low": 0.05, "medium": 0.01, "normal": 0.01, "high": 0.002, "ultra": 0.0005, "extreme": 0.0001}[quality]
     options = RefacetOptions(
         curve_chord_tolerance=tolerance,
         surface_plane_tolerance=tolerance,

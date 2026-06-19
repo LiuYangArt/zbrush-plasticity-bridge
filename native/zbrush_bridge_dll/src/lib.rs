@@ -1895,6 +1895,8 @@ fn quality_tolerance(quality: &str) -> f32 {
     match quality {
         "low" => 0.05,
         "high" => 0.002,
+        "ultra" => 0.0005,
+        "extreme" => 0.0001,
         _ => 0.01,
     }
 }
