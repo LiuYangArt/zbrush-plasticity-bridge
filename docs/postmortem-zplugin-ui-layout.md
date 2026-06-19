@@ -116,11 +116,11 @@ ZScript 控件的 `width` / `height` 参数不会自动保证 palette 内换行�
 
 #### Change
 
-Refacet UI order now follows Plasticity Blender gamedev: `Facet Type`, `Density`, `Tolerance`, `Angle`, then advanced values: `Min Width`, `Max Width`, `Edge Chord Tolerance`, `Edge Angle Tolerance`, `Face Plane Tolerance`, `Face Angle Tolerance`, `Plane Angle`, `Relative to BBox`, `Match Topology`, `Convex Ngons Only`, `Curve Max Length`.
+Refacet UI order now follows Plasticity Blender gamedev: `Facet Type`, `Density`, `Tolerance`, `Angle`, then advanced values: `Min Width`, `Max Width`, `Edge Chord Tolerance`, `Edge Angle Tolerance`, `Face Plane Tolerance`, `Face Angle Tolerance`, `Plane Angle`, `Relative to BBox`, `Match Topology`, `Optimize + Weld`, `Curve Max Length`.
 
 #### Note
 
-ZScript has no native Blender-style enum buttons here, so `Facet Type` remains a 1/2/3 slider: `1 Tri`, `2 Quad`, `3 Ngon`.
+ZScript has no native Blender-style enum buttons here, so `Facet Type` is a 1/2 slider: `1 Tri`, `2 Quad`.
 
 ### 2026-06-18 Refacet long control path lookup
 
@@ -177,3 +177,36 @@ Refacet 参数依赖 ZScript 变量缓存。Refacet 成功后会 `[IPress,"ZScri
 #### Fix
 
 新增 `refacet_state.zvr` 持久化：每个 Refacet 控件 callback 更新变量后立即 `VarSave`；`PZBBuildRefacetArgs` 开始时 `VarLoad` 恢复状态，再拼接 DLL 参数。按钮路径不直接 `IGet` 自定义控件，避免复发之前的 ZBrush 2022 自定义控件 lookup 问题。并在调用前写入 `zscript_trace refacet_args ...`，以后可直接从 `bridge.log` 确认按钮实际发送的参数。
+
+### 2026-06-19 Refacet partial state overwrite
+
+#### Symptom
+
+Refacet 后再改 `Density` 或 `Facet Type`，`Use Max W` 视觉上回到未激活；再次点亮 `Use Max W` 后，Refacet 仍可能不用 Max W，直到改动 `Max W` 数值。
+
+#### Root cause
+
+Refacet 成功后 import script load 会让插件变量回到默认值。任意 Refacet 控件 callback 调用 `PZBSaveRefacetState` 时会保存全部 18 个字段，因此只改 `Density` / `Facet Type` 也会把当前默认的 `pzbRefacetUseMaxWidth=0` 写回 `refacet_state.zvr`，覆盖之前的 Max W 开关状态。
+
+#### Fix
+
+所有 Refacet 控件 callback 保存前先 `PZBLoadRefacetState`，再只改当前控件负责的字段并 `PZBSaveRefacetState`。这样单个控件更新不会覆盖其它 persisted 参数。
+
+#### Regression coverage
+
+`test_zplugin_install.py` 检查每个会调用 `PZBSaveRefacetState` 的 Refacet 控件行都先调用 `PZBLoadRefacetState`。
+### 2026-06-19 Refacet ZBrush cleanup defaults
+
+#### Change
+
+Refacet `Facet Type` 默认改为 `2 Quad`，UI 去掉 `3 Ngon` / `Convex Ngons`。新增 `Optimize + Weld` 开关，默认开启；仅 Refacet 重导入后触发 `Tool:Geometry:Optimize Points Order` 和 `Tool:Geometry:WeldPoints`，普通 Import 会清空请求。
+
+### 2026-06-19 Runtime directory and Refacet state schema
+
+#### Symptom
+
+旧 `refacet_state.zvr` 与新 `PZBRefacetState(20)` 数组长度不一致，ZBrush 在 `[VarLoad]` 直接报 `Inputs are not of the same size`，用户无法判断如何恢复。
+
+#### Fix
+
+运行时目录迁到 ZBrush 官方 Public plugin data：`ZPUBLIC_ZPluginData/PlasticityZBrushBridge/`，安装器按 ZBrush 版本写入 `ZBrushData{version}/ZPluginData`。Refacet 状态改为 `refacet_state_v2.zvr` + `refacet_state_version.zvr`，只有 version 匹配才加载；缺失或旧版本时重建默认参数并用 `Note` 提示参数已 reset。

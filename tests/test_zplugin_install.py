@@ -1,7 +1,9 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plasticity_zbrush_bridge.zplugin_install import install_zplugin
 
@@ -51,8 +53,21 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertIn("FileExecute,rustDllPath", plugin_text)
             self.assertIn("PZBSaveRefacetState", plugin_text)
             self.assertIn("PZBLoadRefacetState", plugin_text)
-            self.assertIn("refacet_state.zvr", plugin_text)
+            self.assertIn("refacet_state_v2.zvr", plugin_text)
+            self.assertIn("refacet_state_version.zvr", plugin_text)
+            self.assertIn("refacet_cleanup.zvr", plugin_text)
+            self.assertIn("ZPUBLIC_ZPluginData/PlasticityZBrushBridge/", plugin_text)
+            self.assertIn(r"C:\Users\Public\Documents\PlasticityZBrushBridge\refacet_state.zvr", plugin_text)
             self.assertIn("refacet_args", plugin_text)
+            self.assertIn("[VarDef,pzbRefacetFacetType,2]", plugin_text)
+            self.assertIn('ZPlugin:Plasticity Bridge:Refacet:Facet Type",2,1,1,2,"1 Tri, 2 Quad"', plugin_text)
+            self.assertNotIn("3 Ngon", plugin_text)
+            self.assertNotIn("Convex Ngons", plugin_text)
+            self.assertIn("Optimize + Weld", plugin_text)
+            self.assertIn("PZBRefacetCleanupRequest", plugin_text)
+            for line in plugin_text.splitlines():
+                if "ZPlugin:Plasticity Bridge:Refacet:" in line and "PZBSaveRefacetState" in line:
+                    self.assertIn("PZBLoadRefacetState", line)
             self.assertNotIn("helper-send-to-plasticity", plugin_text)
             self.assertIn('[ISet,"Tool:Geometry:SDiv",[IGetMin,"Tool:Geometry:SDiv"]]', plugin_text)
             self.assertIn('[ISet,"Tool:Geometry:SDiv",currentSDiv]', plugin_text)
@@ -64,12 +79,33 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertTrue(Path(config["import_script_path"]).exists())
             self.assertIn(str(Path(config["import_script_path"])), plugin_text)
             self.assertIn("ZBRUSH_ZSTARTUP/ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll", import_script_text.replace("\\", "/"))
+            self.assertIn("refacet_cleanup.zvr", import_script_text)
+            self.assertIn("ZPUBLIC_ZPluginData/PlasticityZBrushBridge/", import_script_text)
+            self.assertIn("refacet_cleanup_start", import_script_text)
+            self.assertIn("Tool:Geometry:Optimize Points Order", import_script_text)
+            self.assertIn("Tool:Geometry:WeldPoints", import_script_text)
             self.assertNotIn(str(zplugs), import_script_text)
             self.assertNotIn("--launch-zbrush-import", plugin_text)
             self.assertFalse((zplugs / "ZBrushPlasticityBridge.txt").exists())
             self.assertFalse((zplugs / "PlasticityZBrushBridge.zsc").exists())
             self.assertEqual(len(list(zplugs.glob("ZBrushPlasticityBridge.txt.bak-*"))), 1)
             self.assertEqual(len(list(zplugs.glob("PlasticityZBrushBridge.zsc.bak-*"))), 1)
+
+
+    def test_install_default_bridge_dir_uses_zbrush_plugin_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            public = root / "Public"
+            zbrush_root = root / "ZBrush 2031"
+            zplugs = zbrush_root / "ZStartup" / "ZPlugs64"
+            zplugs.mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"PUBLIC": str(public)}):
+                result = install_zplugin(zplugs, python_exe=Path("C:/Python/python.exe"), server="localhost:8980")
+            config = json.loads(Path(result.config_path).read_text(encoding="utf-8"))
+            self.assertIn("ZBrushData2031", config["bridge_dir"])
+            self.assertIn("ZPluginData", config["bridge_dir"])
+            self.assertTrue(Path(config["bridge_dir"]).exists())
+            self.assertTrue(Path(config["bridge_dir"]).is_relative_to(public))
 
 
 if __name__ == "__main__":

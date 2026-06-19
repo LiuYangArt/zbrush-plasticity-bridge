@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .paths import ensure_bridge_dir
+from .paths import default_bridge_dir_for_zplugs64, ensure_bridge_dir
 
 DEFAULT_ZBRUSH_ZPLUGS64_DIR = Path("C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64")
 PLUGIN_NAME = "PlasticityZBrushBridge"
@@ -43,7 +43,7 @@ def install_zplugin(
 
     _archive_legacy_plugin_files(target_dir)
 
-    bridge = ensure_bridge_dir(bridge_dir)
+    bridge = ensure_bridge_dir(bridge_dir or default_bridge_dir_for_zplugs64(target_dir))
     helper = python_exe or Path(sys.executable)
     launcher = bridge / "bridge_helper.cmd"
     invocation_log = bridge / "bridge_helper_invocations.log"
@@ -59,12 +59,13 @@ def install_zplugin(
     import_script = _install_import_script(project_zbrush_dir, bridge)
 
     target = target_dir / f"{PLUGIN_NAME}.txt"
-    plugin_text = source.read_text(encoding="utf-8").replace(
-        "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\bridge_helper.cmd",
+    plugin_text = _replace_bridge_placeholders(source.read_text(encoding="utf-8"), bridge)
+    plugin_text = plugin_text.replace(
+        r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\bridge_helper.cmd",
         str(launcher),
     )
     plugin_text = plugin_text.replace(
-        "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge\\PlasticityZBrushBridge_Import.txt",
+        r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt",
         str(import_script),
     )
     plugin_text = plugin_text.replace('[VarDef,server,"localhost:8980"]', f'[VarDef,server,"{server}"]')
@@ -90,6 +91,12 @@ def install_zplugin(
     return ZPluginInstallResult(str(target), str(config_path), str(helper), str(launcher), str(import_script))
 
 
+def _replace_bridge_placeholders(text: str, bridge: Path) -> str:
+    return text.replace(
+        r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge",
+        str(bridge),
+    )
+
 
 def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | None:
     crate_dir = project_zbrush_dir.parent / "native" / "zbrush_bridge_dll"
@@ -114,7 +121,6 @@ def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | No
         ) from error
 
 
-
 def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
     path = commands_dir / "open_log.cmd"
     log_path = bridge / "bridge.log"
@@ -132,11 +138,7 @@ def _install_import_script(project_zbrush_dir: Path, bridge: Path) -> Path:
     if not source.exists():
         raise FileNotFoundError(f"ZBrush import script source not found: {source}")
     target = bridge / source.name
-    script_text = source.read_text(encoding="utf-8")
-    script_text = script_text.replace(
-        "C:\\Users\\Public\\Documents\\PlasticityZBrushBridge",
-        str(bridge),
-    )
+    script_text = _replace_bridge_placeholders(source.read_text(encoding="utf-8"), bridge)
     target.write_text(script_text, encoding="utf-8")
     return target
 

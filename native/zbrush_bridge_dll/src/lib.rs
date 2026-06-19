@@ -290,6 +290,27 @@ pub extern "C" fn pzb_record_imported_subtool(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn pzb_clear_refacet_state(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    match std::panic::catch_unwind(|| clear_refacet_state(optional_text_input)) {
+        Ok(Ok(deleted)) => deleted as c_float + 1.0,
+        Ok(Err(error)) => {
+            let (bridge_dir, _) = parse_clear_refacet_state_input(optional_text_input);
+            let _ = append_log(
+                &bridge_dir,
+                &format!("clear_refacet_state failed error={}", error),
+            );
+            -1.0
+        }
+        Err(_) => -2.0,
+    }
+}
+
 fn prepare_text_dialog(ptr: *const c_char) -> Result<(), Box<dyn std::error::Error>> {
     let text = read_c_string(ptr).unwrap_or_else(|| "Plasticity".to_owned());
     let text = if text.trim().is_empty() {
@@ -1906,6 +1927,49 @@ fn parse_record_imported_subtool_input(ptr: *const c_char) -> (PathBuf, u32, u64
     (bridge_dir, stable_id, zbrush_subtool_id)
 }
 
+fn parse_clear_refacet_state_input(ptr: *const c_char) -> (PathBuf, Option<PathBuf>) {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let parts: Vec<&str> = raw.split('|').collect();
+    let bridge_dir = parts
+        .get(0)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_bridge_dir);
+    let legacy_state = parts
+        .get(1)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    (bridge_dir, legacy_state)
+}
+
+fn clear_refacet_state(ptr: *const c_char) -> std::io::Result<usize> {
+    let (bridge_dir, legacy_state) = parse_clear_refacet_state_input(ptr);
+    let mut deleted = 0usize;
+    for path in [
+        bridge_dir.join("refacet_state.zvr"),
+        bridge_dir.join("refacet_state_v2.zvr"),
+        bridge_dir.join("refacet_state_version.zvr"),
+    ] {
+        if path.exists() {
+            fs::remove_file(&path)?;
+            deleted += 1;
+        }
+    }
+    if let Some(path) = legacy_state {
+        if path.exists() {
+            fs::remove_file(&path)?;
+            deleted += 1;
+        }
+    }
+    append_log(
+        &bridge_dir,
+        &format!("clear_refacet_state deleted={}", deleted),
+    )?;
+    Ok(deleted)
+}
+
 fn parse_send_input(ptr: *const c_char) -> (PathBuf, String) {
     let raw = read_c_string(ptr).unwrap_or_default();
     if let Some((bridge, server)) = raw.split_once('|') {
@@ -2131,9 +2195,10 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_import_incremental_plan, is_different_plasticity_file, owned_goz_file_stem,
-        parse_refacet_input, sanitize_zbrush_subtool_name, write_import_object_list,
-        write_import_subtool_actions, ImportMeshResult, ImportedObjectMetadata, MeshData,
+        build_import_incremental_plan, clear_refacet_state, is_different_plasticity_file,
+        owned_goz_file_stem, parse_refacet_input, sanitize_zbrush_subtool_name,
+        write_import_object_list, write_import_subtool_actions, ImportMeshResult,
+        ImportedObjectMetadata, MeshData,
     };
 
     #[test]
@@ -2182,6 +2247,32 @@ mod tests {
         assert_eq!(options.max_width, 1.5);
         assert_eq!(options.curve_chord_max, 0.8);
         assert_eq!(options.shape, 20502);
+    }
+
+    #[test]
+    fn clear_refacet_state_removes_versioned_and_legacy_zvr_files() {
+        let unique = format!("pzb_test_{}", super::unix_ms());
+        let root = std::env::temp_dir().join(unique);
+        let bridge = root.join("bridge");
+        let legacy = root.join("legacy_refacet_state.zvr");
+        std::fs::create_dir_all(&bridge).unwrap();
+        for name in [
+            "refacet_state.zvr",
+            "refacet_state_v2.zvr",
+            "refacet_state_version.zvr",
+        ] {
+            std::fs::write(bridge.join(name), b"stale").unwrap();
+        }
+        std::fs::write(&legacy, b"stale").unwrap();
+
+        let raw =
+            std::ffi::CString::new(format!("{}|{}", bridge.display(), legacy.display())).unwrap();
+        assert_eq!(clear_refacet_state(raw.as_ptr()).unwrap(), 4);
+        assert!(!bridge.join("refacet_state.zvr").exists());
+        assert!(!bridge.join("refacet_state_v2.zvr").exists());
+        assert!(!bridge.join("refacet_state_version.zvr").exists());
+        assert!(!legacy.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2387,6 +2478,8 @@ fn default_bridge_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"))
         .join("Documents")
+        .join("ZBrushData2022")
+        .join("ZPluginData")
         .join("PlasticityZBrushBridge")
 }
 

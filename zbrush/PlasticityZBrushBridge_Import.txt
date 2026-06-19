@@ -8,7 +8,10 @@
 [VarDef,reportDuration,-1]
 [VarDef,maxObjects,128]
 [VarDef,PZBList(7),""]
-[VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
+[VarDef,bridgeDir,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\"]
+[VarDef,pzbRefacetCleanupFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\refacet_cleanup.zvr"]
+[VarDef,pzbRunRefacetCleanup,0]
+[VarDef,PZBRefacetCleanupRequest(1),0]
 [VarDef,rustDllPath,"ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
 [VarDef,GoZProjectsPath,""]
 [VarDef,GoZBrushPath,""]
@@ -26,6 +29,14 @@
             ]
         ]
     ,pathStr]
+
+    [RoutineDef,PZBResolveBridgePaths,
+        [VarSet,bridgeDir,[FileNameResolvePath,"ZPUBLIC_ZPluginData/PlasticityZBrushBridge/"]]
+        [RoutineCall,AdjustPath,bridgeDir]
+        [VarSet,pzbRefacetCleanupFile,[StrMerge,bridgeDir,"refacet_cleanup.zvr"]]
+    ]
+
+    [RoutineCall,PZBResolveBridgePaths]
 
     [RoutineDef,PZBShowSubToolFolders,
         [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
@@ -263,6 +274,23 @@
         ]
     ]
 
+    [RoutineDef,PZBRunRefacetCleanupOnActive,
+        [If,pzbRunRefacetCleanup > 0,
+            [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_cleanup_start object=",pzbCleanupObjectName," subtool_id=",[SubToolGetID]],0]]
+            [If,[IExists,"Tool:Geometry:Optimize Points Order"],
+                [IPress,"Tool:Geometry:Optimize Points Order"]
+            ,
+                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_cleanup_missing_optimize_points_order object=",pzbCleanupObjectName],0]]
+            ]
+            [If,[IExists,"Tool:Geometry:WeldPoints"],
+                [IPress,"Tool:Geometry:WeldPoints"]
+            ,
+                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_cleanup_missing_weldpoints object=",pzbCleanupObjectName],0]]
+            ]
+            [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_cleanup_done object=",pzbCleanupObjectName," subtool_id=",[SubToolGetID]],0]]
+        ]
+    ,pzbCleanupObjectName]
+
     [RoutineDef,PZBMoveImportedSubToolsIntoFolder,
         [If,[IGet,"Transform:Edit"] == 1,
             [VarSet,pzbFolderOriginalID,[SubToolGetID]]
@@ -318,6 +346,16 @@
         [Note,"PlasticityZBrushBridge import failed: GoB_variables.zvr not found.",,3]
         [Exit]
     ]
+
+    [If,[FileExists,pzbRefacetCleanupFile],
+        [VarLoad,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+        [VarSet,pzbRunRefacetCleanup,PZBRefacetCleanupRequest(0)]
+        [VarSet,PZBRefacetCleanupRequest(0),0]
+        [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+    ,
+        [VarSet,pzbRunRefacetCleanup,0]
+    ]
+    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|refacet_cleanup_request=",pzbRunRefacetCleanup],0]]
 
     [VarSet,objectlistFile,[StrMerge,GoZBrushPath,"GoZ_ObjectList.txt"]]
     [If,[FileExists,objectlistFile],
@@ -375,6 +413,7 @@
                     [IPress,"Tool:Import"]
                     [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|imported_as_subtool object=",objectName," subtool_id=",[SubToolGetID]],0]]
                 ]
+                [RoutineCall,PZBRunRefacetCleanupOnActive,objectName]
                 [VarSet,PZBImportedSubToolIDs(pzbImportedCount),[SubToolGetID]]
                 [VarSet,pzbImportedCount,pzbImportedCount + 1]
                 [VarSet,pzbObjectName,objectName]
