@@ -13,8 +13,10 @@
 [VarDef,pzbLegacyRefacetStateFile,"C:\Users\Public\Documents\PlasticityZBrushBridge\refacet_state.zvr"]
 [VarDef,pzbRefacetCleanupFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\refacet_cleanup.zvr"]
 [VarDef,pzbClearRefacetStateResult,0]
+[VarDef,pzbEnsureBridgeDirResult,0]
 [VarDef,openLogCmd,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\commands\open_log.cmd"]
-[VarDef,rustDllPath,"ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,rustDllPath,"PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,rustDllPathFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\rust_dll_path.zvr"]
 [VarDef,importScriptPath,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
@@ -44,8 +46,8 @@
 [VarDef,PZBRefacetState(20),0]
 [VarDef,PZBRefacetStateVersion(1),0]
 [VarDef,PZBRefacetCleanupRequest(1),0]
-[VarDef,GoZProjectsPath,""]
-[VarDef,GoZBrushPath,""]
+[VarDef,GoZProjectsPath,"C:\Users\Public\Pixologic\GoZProjects\Default\"]
+[VarDef,GoZBrushPath,"C:\Users\Public\Pixologic\GoZBrush\"]
 
 [RoutineDef,PZBAdjustPath,
     [VarDef,pathStr,""]
@@ -59,6 +61,15 @@
     ]
 ,pathStr]
 
+[RoutineDef,PZBResolveRustDllPath,
+    [VarSet,rustDllPath,[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge.dll"]]
+    [RoutineCall,PZBAdjustPath,rustDllPath]
+    [VarSet,pzbEnsureBridgeDirResult,[FileExecute,rustDllPath,"pzb_ensure_bridge_dir",bridgeDir,0]]
+    [If,[StrLength,rustDllPathFile] > 0,
+        [VarSave,rustDllPath,rustDllPathFile]
+    ]
+]
+
 [RoutineDef,PZBResolveBridgePaths,
     [VarSet,bridgeDir,[FileNameResolvePath,"ZPUBLIC_ZPluginData/PlasticityZBrushBridge/"]]
     [RoutineCall,PZBAdjustPath,bridgeDir]
@@ -69,33 +80,16 @@
     [VarSet,pzbLegacyRefacetStateFile,"C:\Users\Public\Documents\PlasticityZBrushBridge\refacet_state.zvr"]
     [VarSet,pzbRefacetCleanupFile,[StrMerge,bridgeDir,"refacet_cleanup.zvr"]]
     [VarSet,openLogCmd,[StrMerge,bridgeDir,"commands/open_log.cmd"]]
+    [VarSet,rustDllPathFile,[StrMerge,bridgeDir,"rust_dll_path.zvr"]]
     [VarSet,importScriptPath,[StrMerge,bridgeDir,"PlasticityZBrushBridge_Import.txt"]]
 ]
 
 [RoutineCall,PZBResolveBridgePaths]
+[RoutineCall,PZBResolveRustDllPath]
 
 [RoutineDef,PZBResolveGoZPaths,
-    [VarSet,publicPath,[FileNameExtract,[FileNameResolvePath,"ZPUBLIC_ZPluginData/"],1]]
-    [RoutineCall,PZBAdjustPath,publicPath]
-    [VarSet,GoZProjectsPath,""]
-    [VarSet,GoZBrushPath,""]
-    [If,[ZBrushInfo,6],
-        [If,[StrFind,"Shared",publicPath] > -1,
-            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
-            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
-            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
-            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
-        ]
-    ,
-        [If,[StrFind,"Documents",publicPath] > -1,
-            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
-            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
-            [RoutineCall,PZBAdjustPath,GoZProjectsPath]
-            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
-            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
-            [RoutineCall,PZBAdjustPath,GoZBrushPath]
-        ]
-    ]
+    [RoutineCall,PZBAdjustPath,GoZProjectsPath]
+    [RoutineCall,PZBAdjustPath,GoZBrushPath]
 ]
 
 [RoutineDef,PZBShowSubToolFolders,

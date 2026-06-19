@@ -9,15 +9,15 @@
 [VarDef,maxObjects,128]
 [VarDef,PZBList(7),""]
 [VarDef,bridgeDir,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\"]
+[VarDef,rustDllPath,""]
+[VarDef,rustDllPathFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\rust_dll_path.zvr"]
 [VarDef,pzbRefacetCleanupFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\refacet_cleanup.zvr"]
 [VarDef,pzbRunRefacetCleanup,0]
 [VarDef,PZBRefacetCleanupRequest(1),0]
-[VarDef,rustDllPath,"ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
-[VarDef,GoZProjectsPath,""]
-[VarDef,GoZBrushPath,""]
+[VarDef,GoZProjectsPath,"C:\Users\Public\Pixologic\GoZProjects\Default\"]
+[VarDef,GoZBrushPath,"C:\Users\Public\Pixologic\GoZBrush\"]
 
 [If,PZBImport == 1,
-    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|import_script_start"],0]]
     [RoutineDef,AdjustPath,
         [VarDef,pathStr,""]
         [Loop,999,
@@ -33,10 +33,16 @@
     [RoutineDef,PZBResolveBridgePaths,
         [VarSet,bridgeDir,[FileNameResolvePath,"ZPUBLIC_ZPluginData/PlasticityZBrushBridge/"]]
         [RoutineCall,AdjustPath,bridgeDir]
+        [VarSet,rustDllPathFile,[StrMerge,bridgeDir,"rust_dll_path.zvr"]]
         [VarSet,pzbRefacetCleanupFile,[StrMerge,bridgeDir,"refacet_cleanup.zvr"]]
     ]
 
     [RoutineCall,PZBResolveBridgePaths]
+    [If,[FileExists,rustDllPathFile],
+        [VarLoad,rustDllPath,rustDllPathFile]
+        [RoutineCall,AdjustPath,rustDllPath]
+    ]
+    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|import_script_start dll=",rustDllPath],0]]
 
     [RoutineDef,PZBShowSubToolFolders,
         [If,[IExists,"Preferences:Interface:Show Subtools Folders"],
@@ -354,28 +360,11 @@
     [VarSet,pzbDeletedCount,0]
     [RoutineCall,PZBApplyImportDeleteActions,pzbDeletedCount]
 
-    [VarSet,publicPath,[FileNameExtract,[FileNameResolvePath,"ZPUBLIC_ZPluginData/"],1]]
-    [RoutineCall,AdjustPath,publicPath]
-
-    [If,[ZBrushInfo,6],
-        [If,[StrFind,"Shared",publicPath] > -1,
-            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
-            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
-            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Shared",publicPath] + 6)]]
-            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
-        ]
-    ,
-        [If,[StrFind,"Documents",publicPath] > -1,
-            [VarSet,GoZProjectsPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
-            [VarSet,GoZProjectsPath,[StrMerge,GoZProjectsPath,"Pixologic/GoZProjects/Default/"]]
-            [RoutineCall,AdjustPath,GoZProjectsPath]
-            [VarSet,GoZBrushPath,[StrExtract,publicPath,0,([StrFind,"Documents",publicPath] - 1)]]
-            [VarSet,GoZBrushPath,[StrMerge,GoZBrushPath,"Pixologic/GoZBrush/"]]
-            [RoutineCall,AdjustPath,GoZBrushPath]
-        ]
-    ]
+    [RoutineCall,AdjustPath,GoZProjectsPath]
+    [RoutineCall,AdjustPath,GoZBrushPath]
 
     [VarDef,variablesFile,[StrMerge,GoZProjectsPath,"GoB_variables.zvr"]]
+    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|goz_paths project=",GoZProjectsPath," brush=",GoZBrushPath," variables=",variablesFile],0]]
     [If,[FileExists,variablesFile],
         [VarLoad,PZBList,variablesFile]
         [VarSet,fileExtension,[StrMerge,PZBList(0),""]]

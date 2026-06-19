@@ -41,6 +41,36 @@ ZBrush 2022 的 `[ShellExecute]` 存在固定返回延迟；瓶颈不在 Python�
 - 每个 DLL 导出必须有可机器验证的 ping/result/log。
 - 安装后验证实际插件文本里的 `rustDllPath` 和 DLL export table。
 
+## 事故：2022 编译 zsc 在 2026 找不到 DLL
+
+症状：把 ZBrush 2022 编译的 `PlasticityZBrushBridge.zsc` 复制到 2026 新用户配置目录后，`[FileExecute,rustDllPath,...]` 报 `Specified execute-file could not be found`。
+
+根因：脚本内曾写入 `ZBRUSH_ZSTARTUP\ZPlugs64\...` 或 Maxon profile 下的绝对 DLL 路径；`.zsc` 从 2022 迁移到 2026 后，运行期无法稳定解析到当前版本插件资源目录。
+
+修复：`rustDllPath` 固定为插件资源目录相对路径 `PlasticityZBrushBridge\PlasticityZBrushBridge.dll`；安装器不再按 ZBrush 版本或 Maxon profile 写绝对 DLL 路径。
+
+回归：`tests/test_zplugin_install.py` 断言主脚本和 import 脚本包含相对 DLL 路径，并禁止 `ZBRUSH_ZSTARTUP` / `ZPlugs64` 绝对 DLL 路径。
+
+## 事故：import 子脚本相对 DLL 路径按 PluginData 解析
+
+症状：ZBrush 2022 点击 import 后，`PlasticityZBrushBridge_Import.txt` 第一个 `[FileExecute,rustDllPath,"pzb_trace",...]` 报 `Specified execute-file could not be found`。
+
+根因：主插件从 `ZPlugs64` 加载时，相对 DLL 路径能指向插件资源目录；但 import 子脚本从 `ZPluginData/PluginData` 加载，若它自己定义 `rustDllPath="PlasticityZBrushBridge\PlasticityZBrushBridge.dll"`，相对路径会按运行时数据目录解析，找不到 DLL。
+
+修复：主插件加载时先用 `[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge.dll"]` 解析出当前 ZBrush 版本的 DLL 绝对路径，并保存到运行时目录 `rust_dll_path.zvr`；import 子脚本从该 `.zvr` 读取绝对 DLL 路径后再 `[FileExecute]`。
+
+回归：安装测试断言 import 子脚本包含 `VarLoad,rustDllPath,rustDllPathFile` / `rust_dll_path.zvr` / `FileExecute,rustDllPath`，且不再包含 DLL 相对路径或 `ZBRUSH_ZSTARTUP`。
+
+## 事故：2024 首次加载无法保存 rust_dll_path
+
+症状：ZBrush 2024 首次加载插件时报 `Unable To Save File`，目标是 `ZBrushData2024/ZPluginData/PlasticityZBrushBridge/rust_dll_path.zvr`。
+
+根因：只复制 `.zsc`/插件资源时，2024 的 `ZPluginData/PlasticityZBrushBridge` 目录可能尚未存在；ZScript `[VarSave]` 不会自动创建父目录。
+
+修复：主插件解析当前版本 DLL 后，先调用 `[FileExecute,rustDllPath,"pzb_ensure_bridge_dir",bridgeDir,0]`，由 DLL 创建 `commands` / `results` / bridge 根目录，再保存 `rust_dll_path.zvr`。
+
+回归：安装测试断言 `pzb_ensure_bridge_dir` 早于 `VarSave,rustDllPath,rustDllPathFile`。
+
 ## 回归验证
 
 ```powershell

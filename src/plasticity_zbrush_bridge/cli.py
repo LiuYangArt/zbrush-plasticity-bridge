@@ -99,8 +99,10 @@ def run_main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     server = getattr(args, "command_server", None) or args.server
-    bridge_dir = ensure_bridge_dir(args.bridge_dir)
-    configure_logging(bridge_dir)
+    bridge_dir = ensure_bridge_dir(args.bridge_dir) if args.bridge_dir is not None else None
+    if args.command != "install-zplugin":
+        bridge_dir = ensure_bridge_dir(bridge_dir)
+    configure_logging(bridge_dir or ensure_bridge_dir())
     logging.info("command=%s server=%s bridge_dir=%s", args.command, server, bridge_dir)
 
     if args.command == "helper-import-from-plasticity":
@@ -136,7 +138,7 @@ def run_main(argv: list[str] | None = None) -> int:
         elif args.command == "send-to-plasticity":
             helper_send_to_plasticity(bridge_dir, server, args.obj)
         elif args.command == "install-zplugin":
-            result = install_zplugin(args.zplugs64_dir, bridge_dir, args.python_exe, server)
+            result = install_zplugin(args.zplugs64_dir, args.bridge_dir, args.python_exe, server)
             print(install_result_json(result))
         elif args.command == "open-log":
             open_log(bridge_dir)

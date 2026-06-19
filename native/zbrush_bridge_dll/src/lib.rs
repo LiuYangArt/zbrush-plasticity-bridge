@@ -283,6 +283,20 @@ pub extern "C" fn pzb_refacet_from_plasticity(
 }
 
 #[no_mangle]
+pub extern "C" fn pzb_ensure_bridge_dir(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    match std::panic::catch_unwind(|| ensure_bridge_dir(optional_text_input)) {
+        Ok(Ok(())) => 1.0,
+        Ok(Err(_)) => -1.0,
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn pzb_trace(
     optional_text_input: *const c_char,
     _optional_number_input: c_double,
@@ -1892,6 +1906,18 @@ fn write_import_subtool_actions<T: std::fmt::Display>(
         .join("results")
         .join("import_subtool_actions.txt");
     atomic_write_text(&action_path, &text)?;
+    Ok(())
+}
+
+fn ensure_bridge_dir(ptr: *const c_char) -> Result<(), Box<dyn std::error::Error>> {
+    let bridge_dir = read_c_string(ptr)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or("Missing bridge dir")?;
+    fs::create_dir_all(&bridge_dir)?;
+    fs::create_dir_all(bridge_dir.join("commands"))?;
+    fs::create_dir_all(bridge_dir.join("results"))?;
     Ok(())
 }
 

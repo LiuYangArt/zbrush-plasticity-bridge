@@ -9,12 +9,14 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .goz_paths import default_goz_paths, goz_path_text
 from .paths import default_bridge_dir_for_zplugs64, ensure_bridge_dir
 
 DEFAULT_ZBRUSH_ZPLUGS64_DIR = Path("C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64")
 PLUGIN_NAME = "PlasticityZBrushBridge"
 RUST_DLL_NAME = f"{PLUGIN_NAME}.dll"
-DEFAULT_RUST_DLL_PATH = f"ZBRUSH_ZSTARTUP\\ZPlugs64\\{PLUGIN_NAME}\\{RUST_DLL_NAME}"
+DEFAULT_RUST_DLL_PATH = f"{PLUGIN_NAME}\\{RUST_DLL_NAME}"
+LEGACY_RUST_DLL_PATH = f"ZBRUSH_ZSTARTUP\\ZPlugs64\\{PLUGIN_NAME}\\{RUST_DLL_NAME}"
 
 
 @dataclass
@@ -56,10 +58,11 @@ def install_zplugin(
     )
 
     _install_rust_dll(project_zbrush_dir, target_dir)
-    import_script = _install_import_script(project_zbrush_dir, bridge)
+    rust_dll_path = DEFAULT_RUST_DLL_PATH
+    import_script = _install_import_script(project_zbrush_dir, bridge, rust_dll_path)
 
     target = target_dir / f"{PLUGIN_NAME}.txt"
-    plugin_text = _replace_bridge_placeholders(source.read_text(encoding="utf-8"), bridge)
+    plugin_text = _replace_zscript_placeholders(source.read_text(encoding="utf-8"), bridge, rust_dll_path)
     plugin_text = plugin_text.replace(
         r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\bridge_helper.cmd",
         str(launcher),
@@ -98,6 +101,23 @@ def _replace_bridge_placeholders(text: str, bridge: Path) -> str:
     )
 
 
+def _replace_zscript_placeholders(text: str, bridge: Path, rust_dll_path: str) -> str:
+    text = _replace_bridge_placeholders(text, bridge)
+    text = _replace_goz_path_placeholders(text)
+    return text.replace(LEGACY_RUST_DLL_PATH, rust_dll_path).replace(DEFAULT_RUST_DLL_PATH, rust_dll_path)
+
+
+def _replace_goz_path_placeholders(text: str) -> str:
+    paths = default_goz_paths()
+    replacements = {
+        "C:\\Users\\Public\\Pixologic\\GoZProjects\\Default\\": goz_path_text(paths.project_dir, trailing_slash=True),
+        "C:\\Users\\Public\\Pixologic\\GoZBrush\\": goz_path_text(paths.gozbrush_dir, trailing_slash=True),
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    return text
+
+
 def _install_rust_dll(project_zbrush_dir: Path, zplugs64_dir: Path) -> Path | None:
     crate_dir = project_zbrush_dir.parent / "native" / "zbrush_bridge_dll"
     dll_name = RUST_DLL_NAME
@@ -131,14 +151,14 @@ def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
     )
 
 
-def _install_import_script(project_zbrush_dir: Path, bridge: Path) -> Path:
+def _install_import_script(project_zbrush_dir: Path, bridge: Path, rust_dll_path: str) -> Path:
     txt = project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
     zsc = project_zbrush_dir / "PlasticityZBrushBridge_Import.zsc"
     source = txt if txt.exists() else zsc
     if not source.exists():
         raise FileNotFoundError(f"ZBrush import script source not found: {source}")
     target = bridge / source.name
-    script_text = _replace_bridge_placeholders(source.read_text(encoding="utf-8"), bridge)
+    script_text = _replace_zscript_placeholders(source.read_text(encoding="utf-8"), bridge, rust_dll_path)
     target.write_text(script_text, encoding="utf-8")
     return target
 
