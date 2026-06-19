@@ -8,7 +8,7 @@ use std::os::raw::{c_char, c_double, c_float};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tungstenite::{connect, Message};
+use tungstenite::{client::connect_with_config, protocol::WebSocketConfig, Message};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -27,6 +27,8 @@ const BM_CLICK: u32 = 0x00F5;
 const WM_COMMAND: u32 = 0x0111;
 const IDOK: usize = 1;
 const CF_UNICODETEXT: u32 = 13;
+const PLASTICITY_WS_MAX_FRAME_SIZE: usize = 128 << 20;
+const PLASTICITY_WS_MAX_MESSAGE_SIZE: usize = 256 << 20;
 
 const MESSAGE_ADD_1: u32 = 1;
 const MESSAGE_UPDATE_1: u32 = 2;
@@ -268,7 +270,7 @@ pub extern "C" fn pzb_refacet_from_plasticity(
     match std::panic::catch_unwind(|| refacet_from_plasticity(optional_text_input, start)) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
-            let (bridge_dir, _, _, _) = parse_refacet_input(optional_text_input);
+            let (bridge_dir, _, _, _, _) = parse_refacet_input(optional_text_input);
             let _ = write_refacet_failure_result(&bridge_dir, &error.to_string(), start);
             let _ = append_log(
                 &bridge_dir,
@@ -631,7 +633,8 @@ fn refacet_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (bridge_dir, server, target_ids, options) = parse_refacet_input(optional_text_input);
+    let (bridge_dir, server, target_ids, options, active_subtool_id) =
+        parse_refacet_input(optional_text_input);
     fs::create_dir_all(bridge_dir.join("results"))?;
     if target_ids.is_empty() {
         return Err("Refacet requires at least one Plasticity stable ID".into());
@@ -639,9 +642,10 @@ fn refacet_from_plasticity(
     append_log(
         &bridge_dir,
         &format!(
-            "refacet_from_plasticity start server={} ids={:?} bridge_dir={} max_sides={} tolerance={} angle={}",
+            "refacet_from_plasticity start server={} ids={:?} active_subtool_id={} bridge_dir={} max_sides={} tolerance={} angle={}",
             server,
             target_ids,
+            active_subtool_id,
             bridge_dir.display(),
             options.max_sides,
             options.surface_plane_tolerance,
@@ -657,7 +661,14 @@ fn refacet_from_plasticity(
         )
         .into());
     }
-    write_refacet_import_artifacts(&bridge_dir, &server, &target_ids, results, start)
+    write_refacet_import_artifacts(
+        &bridge_dir,
+        &server,
+        &target_ids,
+        results,
+        active_subtool_id,
+        start,
+    )
 }
 
 fn import_from_plasticity(
@@ -951,7 +962,7 @@ fn fetch_plasticity_meshes(
     server: &str,
     options: &RefacetOptions,
 ) -> Result<Vec<ImportMeshResult>, Box<dyn std::error::Error>> {
-    let (mut socket, _) = connect(format!("ws://{}", server))?;
+    let mut socket = connect_plasticity(server)?;
     let mut message_id = 0_u32;
     handshake(&mut socket, &mut message_id)?;
     let (mut filename, mut objects) =
@@ -980,7 +991,7 @@ fn fetch_plasticity_meshes_by_ids(
     target_ids: &[u32],
     options: &RefacetOptions,
 ) -> Result<Vec<ImportMeshResult>, Box<dyn std::error::Error>> {
-    let (mut socket, _) = connect(format!("ws://{}", server))?;
+    let mut socket = connect_plasticity(server)?;
     let mut message_id = 0_u32;
     handshake(&mut socket, &mut message_id)?;
     let (filename, objects) = list_mesh_objects(&mut socket, MESSAGE_LIST_ALL_1, &mut message_id)?;
@@ -1016,7 +1027,7 @@ fn put_mesh(
     filename: &str,
     existing_stable_id: u32,
 ) -> Result<(u32, u32), Box<dyn std::error::Error>> {
-    let (mut socket, _) = connect(format!("ws://{}", server))?;
+    let mut socket = connect_plasticity(server)?;
     let mut message_id = 0_u32;
     handshake(&mut socket, &mut message_id)?;
 
@@ -1026,8 +1037,29 @@ fn put_mesh(
     decode_put_some_result(&response)
 }
 
+type PlasticitySocket =
+    tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+#[allow(deprecated)]
+fn plasticity_websocket_config() -> WebSocketConfig {
+    WebSocketConfig {
+        max_message_size: Some(PLASTICITY_WS_MAX_MESSAGE_SIZE),
+        max_frame_size: Some(PLASTICITY_WS_MAX_FRAME_SIZE),
+        ..WebSocketConfig::default()
+    }
+}
+
+fn connect_plasticity(server: &str) -> Result<PlasticitySocket, Box<dyn std::error::Error>> {
+    let (socket, _) = connect_with_config(
+        format!("ws://{}", server),
+        Some(plasticity_websocket_config()),
+        3,
+    )?;
+    Ok(socket)
+}
+
 fn handshake(
-    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    socket: &mut PlasticitySocket,
     message_id: &mut u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     send_message(socket, MESSAGE_HANDSHAKE_1, &[], message_id)?;
@@ -1044,7 +1076,7 @@ fn handshake(
 }
 
 fn list_mesh_objects(
-    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    socket: &mut PlasticitySocket,
     message_type: u32,
     message_id: &mut u32,
 ) -> Result<(String, Vec<PlasticityObject>), Box<dyn std::error::Error>> {
@@ -1067,7 +1099,7 @@ fn list_mesh_objects(
 }
 
 fn refacet_some(
-    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    socket: &mut PlasticitySocket,
     filename: &str,
     object_ids: &[u32],
     options: &RefacetOptions,
@@ -1594,6 +1626,7 @@ fn write_refacet_import_artifacts(
     server: &str,
     target_ids: &[u32],
     results: Vec<ImportMeshResult>,
+    active_subtool_id: u64,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let metadata_path = bridge_dir.join("bridge_metadata.json");
@@ -1686,8 +1719,24 @@ fn write_refacet_import_artifacts(
     }
 
     let import_count = imported_target_ids.len();
+    let delete_active_subtool =
+        should_delete_refacet_active_subtool(active_subtool_id, import_count);
+    if delete_active_subtool {
+        if let Some(imported_id) = imported_target_ids.first() {
+            if let Some(updated_object) = updated_objects
+                .iter_mut()
+                .find(|item| item.stable_id == *imported_id)
+            {
+                updated_object.zbrush_subtool_id = active_subtool_id;
+            }
+        }
+    }
     write_import_object_list(&paths.object_list_path, &object_list, import_count)?;
-    write_import_subtool_actions(bridge_dir, "delete_stable_ids", &imported_target_ids)?;
+    if delete_active_subtool {
+        write_import_subtool_actions(bridge_dir, "delete_subtool_ids", &[active_subtool_id])?;
+    } else {
+        write_import_subtool_actions(bridge_dir, "delete_stable_ids", &imported_target_ids)?;
+    }
     let plan = ImportIncrementalPlan {
         changed: imported_target_ids.clone(),
         ..ImportIncrementalPlan::default()
@@ -1823,6 +1872,10 @@ fn write_import_object_list(
     Ok(())
 }
 
+fn should_delete_refacet_active_subtool(active_subtool_id: u64, import_count: usize) -> bool {
+    active_subtool_id > 0 && import_count == 1
+}
+
 fn write_import_subtool_actions<T: std::fmt::Display>(
     bridge_dir: &Path,
     mode: &str,
@@ -1887,7 +1940,7 @@ fn record_imported_subtool(ptr: *const c_char) -> Result<(), Box<dyn std::error:
 }
 
 fn send_message(
-    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    socket: &mut PlasticitySocket,
     message_type: u32,
     payload: &[u8],
     message_id: &mut u32,
@@ -1901,9 +1954,7 @@ fn send_message(
     Ok(())
 }
 
-fn recv_binary(
-    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn recv_binary(socket: &mut PlasticitySocket) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     match socket.read()? {
         Message::Binary(bytes) => Ok(bytes),
         other => Err(format!("Expected binary Plasticity response, got {:?}", other).into()),
@@ -2138,7 +2189,7 @@ fn parse_reimport_active_input(ptr: *const c_char) -> (PathBuf, String, String, 
     (bridge_dir, server, quality, stable_id, zbrush_subtool_id)
 }
 
-fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, RefacetOptions) {
+fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, RefacetOptions, u64) {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
     let bridge_dir = parts
@@ -2176,7 +2227,8 @@ fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, Reface
     options.max_width = parse_f32_part(&parts, 12, options.max_width);
     options.curve_chord_max = parse_f32_part(&parts, 13, options.curve_chord_max);
     options.shape = parse_u32_part(&parts, 14, options.shape);
-    (bridge_dir, server, stable_ids, options)
+    let active_subtool_id = parse_u64_part(&parts, 15, 0);
+    (bridge_dir, server, stable_ids, options, active_subtool_id)
 }
 
 fn parse_f32_part(parts: &[&str], index: usize, default: f32) -> f32 {
@@ -2190,6 +2242,13 @@ fn parse_u32_part(parts: &[&str], index: usize, default: u32) -> u32 {
     parts
         .get(index)
         .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(default)
+}
+
+fn parse_u64_part(parts: &[&str], index: usize, default: u64) -> u64 {
+    parts
+        .get(index)
+        .and_then(|value| value.trim().parse::<u64>().ok())
         .unwrap_or(default)
 }
 
@@ -2507,9 +2566,12 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 mod tests {
     use super::{
         build_import_incremental_plan, clear_refacet_state, is_different_plasticity_file,
-        owned_goz_file_stem, parse_refacet_input, sanitize_zbrush_subtool_name,
-        should_force_import_for_quality, write_import_object_list, write_import_subtool_actions,
-        BridgeMetadata, ImportMeshResult, ImportedObjectMetadata, MeshData,
+        is_websocket_size_limit_error, owned_goz_file_stem, parse_refacet_input,
+        plasticity_websocket_config, refacet_failure_user_message, sanitize_zbrush_subtool_name,
+        should_delete_refacet_active_subtool, should_force_import_for_quality,
+        write_import_object_list, write_import_subtool_actions, BridgeMetadata, ImportMeshResult,
+        ImportedObjectMetadata, MeshData, PLASTICITY_WS_MAX_FRAME_SIZE,
+        PLASTICITY_WS_MAX_MESSAGE_SIZE,
     };
 
     #[test]
@@ -2535,13 +2597,33 @@ mod tests {
         assert!(!is_different_plasticity_file("ModelA", "ModelA"));
     }
     #[test]
+    fn plasticity_websocket_config_allows_large_refacet_frames() {
+        let config = plasticity_websocket_config();
+        assert_eq!(config.max_frame_size, Some(PLASTICITY_WS_MAX_FRAME_SIZE));
+        assert_eq!(
+            config.max_message_size,
+            Some(PLASTICITY_WS_MAX_MESSAGE_SIZE)
+        );
+    }
+
+    #[test]
+    fn refacet_size_limit_error_gets_actionable_message() {
+        let error = "Space limit exceeded: Message too long: 300000000 > 268435456";
+        assert!(is_websocket_size_limit_error(error));
+        let user_message = refacet_failure_user_message(error);
+        assert!(user_message.contains("Plasticity returned a mesh response larger"));
+        assert!(user_message.contains("Lower Refacet precision"));
+    }
+
+    #[test]
     fn parse_refacet_input_matches_blender_gamedev_order() {
         let raw = std::ffi::CString::new(
             "C:/Bridge|localhost:8980|56,58|4|1|0.02|0.45|0.03|0.55|0|0.1|0.2|1.5|0.8|20502",
         )
         .unwrap();
 
-        let (bridge_dir, server, ids, options) = parse_refacet_input(raw.as_ptr());
+        let (bridge_dir, server, ids, options, active_subtool_id) =
+            parse_refacet_input(raw.as_ptr());
 
         assert_eq!(bridge_dir, std::path::PathBuf::from("C:/Bridge"));
         assert_eq!(server, "localhost:8980");
@@ -2558,6 +2640,27 @@ mod tests {
         assert_eq!(options.max_width, 1.5);
         assert_eq!(options.curve_chord_max, 0.8);
         assert_eq!(options.shape, 20502);
+        assert_eq!(active_subtool_id, 0);
+    }
+
+    #[test]
+    fn parse_refacet_input_reads_optional_active_subtool_id() {
+        let raw = std::ffi::CString::new(
+            "C:/Bridge|localhost:8980|56|4|1|0.02|0.45|0.03|0.55|0|0.1|0.2|1.5|0.8|20502|5668244210",
+        )
+        .unwrap();
+
+        let (_, _, ids, _, active_subtool_id) = parse_refacet_input(raw.as_ptr());
+
+        assert_eq!(ids, vec![56]);
+        assert_eq!(active_subtool_id, 5_668_244_210);
+    }
+
+    #[test]
+    fn refacet_active_delete_requires_single_imported_target() {
+        assert!(should_delete_refacet_active_subtool(5_668_244_210, 1));
+        assert!(!should_delete_refacet_active_subtool(0, 1));
+        assert!(!should_delete_refacet_active_subtool(5_668_244_210, 2));
     }
 
     #[test]
@@ -2781,6 +2884,29 @@ fn write_import_failure_result(
     )
 }
 
+fn is_websocket_size_limit_error(error: &str) -> bool {
+    error.contains("Space limit exceeded") || error.contains("Message too long")
+}
+
+fn refacet_failure_user_message(error: &str) -> String {
+    if is_websocket_size_limit_error(error) {
+        format!(
+            "Refacet failed because Plasticity returned a mesh response larger than the plugin WebSocket safety limit. Lower Refacet precision/increase tolerance or split the Plasticity object. Technical error: {}",
+            error
+        )
+    } else {
+        format!("Refacet failed. Technical error: {}", error)
+    }
+}
+
+fn refacet_failure_suggestion(error: &str) -> &'static str {
+    if is_websocket_size_limit_error(error) {
+        "Lower Refacet precision, increase tolerance/chord values, disable overly dense settings, or split the Plasticity object before refacet."
+    } else {
+        "Check bridge.log and retry after fixing the reported Plasticity/ZBrush bridge error."
+    }
+}
+
 fn write_refacet_failure_result(
     bridge_dir: &Path,
     error: &str,
@@ -2788,10 +2914,14 @@ fn write_refacet_failure_result(
 ) -> std::io::Result<()> {
     fs::create_dir_all(bridge_dir.join("results"))?;
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let user_message = refacet_failure_user_message(error);
+    let suggestion = refacet_failure_suggestion(error);
     let json = format!(
-        "{{\n  \"ok\": false,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\"\n}}\n",
+        "{{\n  \"ok\": false,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\",\n  \"user_message\": \"{}\",\n  \"suggestion\": \"{}\"\n}}\n",
         elapsed_ms,
-        escape_json(error)
+        escape_json(error),
+        escape_json(&user_message),
+        escape_json(suggestion)
     );
     fs::write(
         bridge_dir

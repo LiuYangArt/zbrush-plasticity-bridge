@@ -439,7 +439,7 @@
     [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetRelBBoxValue,"|",pzbRefacetEdgeChordValue,"|",pzbRefacetEdgeAngleValue]]
     [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetFacePlaneValue,"|",pzbRefacetFaceAngleValue,"|",pzbRefacetMatchTopoValue]]
     [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetPlaneAngle,"|",pzbRefacetMinWidth,"|",pzbRefacetMaxWidth]]
-    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetCurveMax,"|",pzbRefacetShape]]
+    [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",pzbRefacetCurveMax,"|",pzbRefacetShape,"|",pzbRefacetSubToolID]]
 ,pzbRefacetIDs,pzbRefacetArgs]
 
 [RoutineDef,PZBRunRefacet,
@@ -464,7 +464,7 @@
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
         ,
-            [Note,[StrMerge,"Refacet failed result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s. Check bridge.log/results."],,3]
+            [Note,[StrMerge,"Refacet failed result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s. If mesh is too dense, lower Refacet precision/increase tolerance. Details: results/refacet_from_plasticity_native.json and bridge.log."],,5]
         ]
     ]
 ,pzbRefacetIDs]
@@ -695,6 +695,7 @@
     [RoutineCall,PZBCollectActiveStableID,pzbCurrentStableID]
     [If,pzbCurrentStableID > 0,
         [VarSet,pzbRefacetIDs,pzbCurrentStableID]
+        [VarSet,pzbRefacetSubToolID,[SubToolGetID]]
         [RoutineCall,PZBRunRefacet,pzbRefacetIDs]
     ,
         [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
@@ -707,6 +708,7 @@
     [VarSet,pzbRefacetIDs,""]
     [VarSet,pzbHasRefacetTargets,0]
     [RoutineCall,PZBCollectStableIDs,pzbRefacetIDs,pzbHasRefacetTargets]
+    [VarSet,pzbRefacetSubToolID,0]
     [RoutineCall,PZBRunRefacet,pzbRefacetIDs]
 ,,1,,,.18]
 [PD]
