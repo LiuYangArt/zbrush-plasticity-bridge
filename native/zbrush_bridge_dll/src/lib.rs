@@ -158,6 +158,8 @@ struct BridgeMetadata {
     #[serde(default)]
     last_goz_object: String,
     #[serde(default)]
+    last_import_quality: String,
+    #[serde(default)]
     import_objects: Vec<ImportedObjectMetadata>,
 }
 
@@ -225,6 +227,29 @@ pub extern "C" fn pzb_import_from_plasticity(
             let _ = append_log(
                 &bridge_dir,
                 &format!("import_from_plasticity failed error={}", error),
+            );
+            -1.0
+        }
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pzb_reimport_active_from_plasticity(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    let start = Instant::now();
+    match std::panic::catch_unwind(|| reimport_active_from_plasticity(optional_text_input, start)) {
+        Ok(Ok(count)) => count as c_float,
+        Ok(Err(error)) => {
+            let (bridge_dir, _, _, _, _) = parse_reimport_active_input(optional_text_input);
+            let _ = write_refacet_failure_result(&bridge_dir, &error.to_string(), start);
+            let _ = append_log(
+                &bridge_dir,
+                &format!("reimport_active_from_plasticity failed error={}", error),
             );
             -1.0
         }
@@ -555,6 +580,53 @@ fn send_to_plasticity(
     Ok(())
 }
 
+fn reimport_active_from_plasticity(
+    optional_text_input: *const c_char,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (bridge_dir, server, quality, stable_id, zbrush_subtool_id) =
+        parse_reimport_active_input(optional_text_input);
+    if stable_id == 0 || zbrush_subtool_id == 0 {
+        return Err(format!(
+            "Invalid active reimport target stable_id={} zbrush_subtool_id={}",
+            stable_id, zbrush_subtool_id
+        )
+        .into());
+    }
+    fs::create_dir_all(bridge_dir.join("results"))?;
+    append_log(
+        &bridge_dir,
+        &format!(
+            "reimport_active_from_plasticity start server={} quality={} stable_id={} zbrush_subtool_id={} bridge_dir={}",
+            server,
+            quality,
+            stable_id,
+            zbrush_subtool_id,
+            bridge_dir.display()
+        ),
+    )?;
+
+    let options = quality_refacet_options(&quality);
+    let results = fetch_plasticity_meshes_by_ids(&server, &[stable_id], &options)?;
+    if results.len() != 1 {
+        return Err(format!(
+            "Plasticity returned {} active reimport mesh items for stable_id={}",
+            results.len(),
+            stable_id
+        )
+        .into());
+    }
+    write_active_reimport_artifacts(
+        &bridge_dir,
+        &server,
+        &quality,
+        stable_id,
+        zbrush_subtool_id,
+        results,
+        start,
+    )
+}
+
 fn refacet_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
@@ -655,6 +727,35 @@ fn import_from_plasticity(
         )?;
     }
     let mut incremental_plan = build_import_incremental_plan(previous_import_objects, &results);
+    let quality_changed = should_force_import_for_quality(
+        &previous_metadata,
+        previous_import_objects,
+        &quality,
+        has_zbrush_plasticity_subtools,
+    );
+    if quality_changed {
+        append_log(
+            &bridge_dir,
+            &format!(
+                "import forcing full refresh because quality changed from {:?} to {:?}",
+                previous_metadata.last_import_quality, quality
+            ),
+        )?;
+        incremental_plan = ImportIncrementalPlan {
+            added: Vec::new(),
+            changed: results.iter().map(|item| item.stable_id).collect(),
+            unchanged: Vec::new(),
+            deleted: previous_import_objects
+                .iter()
+                .filter(|item| {
+                    !results
+                        .iter()
+                        .any(|current| current.stable_id == item.stable_id)
+                })
+                .map(|item| item.stable_id)
+                .collect(),
+        };
+    }
     let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_import_objects
         .iter()
         .map(|item| (item.stable_id, item))
@@ -804,6 +905,7 @@ fn import_from_plasticity(
     metadata.plasticity_stable_id = imported.first().map(|item| item.stable_id).unwrap_or(0);
     metadata.plasticity_version_id = imported.first().map(|item| item.version_id).unwrap_or(0);
     metadata.last_operation = "import_from_plasticity_native".to_owned();
+    metadata.last_import_quality = quality.clone();
     metadata.goz_application = APP_NAME.to_owned();
     metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
     metadata.last_goz_object = last_goz.clone();
@@ -1323,6 +1425,170 @@ fn plasticity_to_zbrush(mesh: &mut MeshData) {
     }
 }
 
+fn write_active_reimport_artifacts(
+    bridge_dir: &Path,
+    server: &str,
+    quality: &str,
+    stable_id: u32,
+    zbrush_subtool_id: u64,
+    results: Vec<ImportMeshResult>,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let metadata_path = bridge_dir.join("bridge_metadata.json");
+    let previous_metadata = load_metadata(&metadata_path)?;
+    let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_metadata
+        .import_objects
+        .iter()
+        .map(|item| (item.stable_id, item))
+        .collect();
+    let filename = results
+        .first()
+        .map(|item| item.filename.clone())
+        .unwrap_or_else(|| previous_metadata.plasticity_filename.clone());
+    let paths = default_goz_paths();
+    ensure_goz_dirs(&paths)?;
+    cleanup_owned_goz_artifacts(&paths.project_dir)?;
+    write_gob_variables(&paths.project_dir)?;
+    cleanup_previous_import_artifacts(bridge_dir, &paths.project_dir)?;
+
+    let mut object_list = String::new();
+    let mut updated_objects: Vec<ImportedObjectMetadata> = previous_metadata
+        .import_objects
+        .iter()
+        .filter(|item| item.stable_id != stable_id)
+        .cloned()
+        .collect();
+    let mut result_items = String::new();
+    let mut last_goz = String::new();
+
+    for (index, mut item) in results.into_iter().enumerate() {
+        plasticity_to_zbrush(&mut item.mesh);
+        let original_name = item.mesh.name.clone();
+        let display_name = owned_goz_file_stem(
+            item.stable_id,
+            &sanitize_zbrush_subtool_name(&original_name),
+        );
+        item.mesh.name = display_name.clone();
+        let base_path = paths.project_dir.join(&display_name);
+        let goz_path = path_with_suffix(&base_path, ".GoZ");
+        let ztn_path = path_with_suffix(&base_path, ".ztn");
+        let goz_text = path_to_goz_text(&goz_path, false);
+
+        atomic_write_goz(&goz_path, &item.mesh)?;
+        atomic_write_text(&ztn_path, &path_to_goz_text(&base_path, false))?;
+        object_list.push_str(&path_to_goz_text(&base_path, false));
+        object_list.push('\n');
+        last_goz = goz_text.clone();
+
+        if index > 0 {
+            result_items.push_str(",\n");
+        }
+        result_items.push_str(&format!(
+            "    {{\"stable_id\": {}, \"version_id\": {}, \"name\": \"{}\", \"original_name\": \"{}\", \"goz_path\": \"{}\", \"vertices\": {}, \"faces\": {}}}",
+            item.stable_id,
+            item.version_id,
+            escape_json(&display_name),
+            escape_json(&original_name),
+            escape_json(&goz_text),
+            item.mesh.positions.len() / 3,
+            item.mesh.sizes.len()
+        ));
+        updated_objects.push(ImportedObjectMetadata {
+            stable_id: item.stable_id,
+            version_id: item.version_id,
+            name: display_name.clone(),
+            original_name,
+            goz_path: goz_text,
+            import_order: previous_by_id
+                .get(&item.stable_id)
+                .map(|previous| previous.import_order)
+                .unwrap_or(index),
+            zbrush_subtool_id,
+        });
+        append_log(
+            bridge_dir,
+            &format!(
+                "active reimport wrote goz={} stable_id={} version_id={} vertices={} faces={}",
+                last_goz,
+                item.stable_id,
+                item.version_id,
+                item.mesh.positions.len() / 3,
+                item.mesh.sizes.len()
+            ),
+        )?;
+    }
+
+    write_import_object_list(&paths.object_list_path, &object_list, 1)?;
+    write_import_subtool_actions(bridge_dir, "delete_subtool_ids", &[zbrush_subtool_id])?;
+    let plan = ImportIncrementalPlan {
+        changed: vec![stable_id],
+        ..ImportIncrementalPlan::default()
+    };
+    write_import_incremental_plan(bridge_dir, &plan)?;
+
+    let mut metadata = previous_metadata;
+    metadata.plasticity_filename = filename.clone();
+    metadata.plasticity_stable_id = updated_objects
+        .first()
+        .map(|item| item.stable_id)
+        .unwrap_or(0);
+    metadata.plasticity_version_id = updated_objects
+        .first()
+        .map(|item| item.version_id)
+        .unwrap_or(0);
+    metadata.last_operation = "reimport_active_from_plasticity_native".to_owned();
+    metadata.goz_application = APP_NAME.to_owned();
+    metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
+    metadata.last_goz_object = last_goz.clone();
+    metadata.import_objects = updated_objects;
+    save_metadata(&metadata_path, &metadata)?;
+
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let json = format!(
+        "{{
+  \"ok\": true,
+  \"operation\": \"reimport_active_from_plasticity_native\",
+  \"elapsed_ms\": {:.3},
+  \"server\": \"{}\",
+  \"quality\": \"{}\",
+  \"filename\": \"{}\",
+  \"object_list_path\": \"{}\",
+  \"stable_id\": {},
+  \"zbrush_subtool_id\": {},
+  \"import_count\": 1,
+  \"objects\": [
+{}
+  ]
+}}
+",
+        elapsed_ms,
+        escape_json(server),
+        escape_json(quality),
+        escape_json(&filename),
+        escape_json(&paths.object_list_path.to_string_lossy()),
+        stable_id,
+        zbrush_subtool_id,
+        result_items
+    );
+    fs::write(
+        bridge_dir
+            .join("results")
+            .join("reimport_active_from_plasticity_native.json"),
+        json,
+    )?;
+    append_log(
+        bridge_dir,
+        &format!(
+            "reimport_active_from_plasticity ok stable_id={} zbrush_subtool_id={} object_list={} elapsed_ms={:.3}",
+            stable_id,
+            zbrush_subtool_id,
+            paths.object_list_path.display(),
+            elapsed_ms
+        ),
+    )?;
+    Ok(1)
+}
+
 fn write_refacet_import_artifacts(
     bridge_dir: &Path,
     server: &str,
@@ -1493,6 +1759,17 @@ fn is_different_plasticity_file(previous_filename: &str, current_filename: &str)
     let current = current_filename.trim();
     !previous.is_empty() && !current.is_empty() && previous != current
 }
+fn should_force_import_for_quality(
+    metadata: &BridgeMetadata,
+    previous: &[ImportedObjectMetadata],
+    quality: &str,
+    has_zbrush_plasticity_subtools: bool,
+) -> bool {
+    has_zbrush_plasticity_subtools
+        && !previous.is_empty()
+        && metadata.last_import_quality.trim() != quality.trim()
+}
+
 fn build_import_incremental_plan(
     previous: &[ImportedObjectMetadata],
     current: &[ImportMeshResult],
@@ -1546,10 +1823,10 @@ fn write_import_object_list(
     Ok(())
 }
 
-fn write_import_subtool_actions(
+fn write_import_subtool_actions<T: std::fmt::Display>(
     bridge_dir: &Path,
     mode: &str,
-    delete_stable_ids: &[u32],
+    delete_stable_ids: &[T],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut text = String::new();
     text.push_str(mode);
@@ -1827,6 +2104,38 @@ fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Opt
         has_zbrush_plasticity_subtools,
         zbrush_stable_ids,
     )
+}
+
+fn parse_reimport_active_input(ptr: *const c_char) -> (PathBuf, String, String, u32, u64) {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let parts: Vec<&str> = raw.split('|').collect();
+    let bridge_dir = parts
+        .get(0)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_bridge_dir);
+    let server = parts
+        .get(1)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("localhost:8980")
+        .to_owned();
+    let quality = parts
+        .get(2)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("normal")
+        .to_owned();
+    let stable_id = parts
+        .get(3)
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let zbrush_subtool_id = parts
+        .get(4)
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    (bridge_dir, server, quality, stable_id, zbrush_subtool_id)
 }
 
 fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, RefacetOptions) {
@@ -2199,8 +2508,8 @@ mod tests {
     use super::{
         build_import_incremental_plan, clear_refacet_state, is_different_plasticity_file,
         owned_goz_file_stem, parse_refacet_input, sanitize_zbrush_subtool_name,
-        write_import_object_list, write_import_subtool_actions, ImportMeshResult,
-        ImportedObjectMetadata, MeshData,
+        should_force_import_for_quality, write_import_object_list, write_import_subtool_actions,
+        BridgeMetadata, ImportMeshResult, ImportedObjectMetadata, MeshData,
     };
 
     #[test]
@@ -2321,7 +2630,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&bridge_dir);
         std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
 
-        write_import_subtool_actions(&bridge_dir, "none", &[]).unwrap();
+        write_import_subtool_actions(&bridge_dir, "none", &[] as &[u32]).unwrap();
 
         let action_path = bridge_dir
             .join("results")
@@ -2345,7 +2654,41 @@ mod tests {
 "
         );
         assert!(!action_text.contains("566824"));
+
+        write_import_subtool_actions(&bridge_dir, "delete_subtool_ids", &[5_668_244_210_u64])
+            .unwrap();
+        let action_text = std::fs::read_to_string(&action_path).unwrap();
+        assert_eq!(
+            action_text,
+            "delete_subtool_ids
+5668244210
+"
+        );
         let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn quality_change_forces_import_when_previous_objects_exist() {
+        let metadata = BridgeMetadata {
+            last_import_quality: "normal".to_owned(),
+            ..BridgeMetadata::default()
+        };
+        let previous = vec![imported_metadata(26, 1)];
+        assert!(should_force_import_for_quality(
+            &metadata, &previous, "high", true
+        ));
+        assert!(!should_force_import_for_quality(
+            &metadata, &previous, "normal", true
+        ));
+        assert!(!should_force_import_for_quality(
+            &metadata,
+            &[],
+            "high",
+            true
+        ));
+        assert!(!should_force_import_for_quality(
+            &metadata, &previous, "high", false
+        ));
     }
 
     fn imported_metadata(stable_id: u32, version_id: u32) -> ImportedObjectMetadata {

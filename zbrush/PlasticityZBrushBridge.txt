@@ -249,6 +249,14 @@
     ]
 ,pzbActiveStableID]
 
+[RoutineDef,PZBGetImportQuality,
+    [VarSet,pzbImportQuality,"normal"]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] <= 1,[VarSet,pzbImportQuality,"low"]]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 3,[VarSet,pzbImportQuality,"high"]]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 4,[VarSet,pzbImportQuality,"ultra"]]
+    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 5,[VarSet,pzbImportQuality,"extreme"]]
+,pzbImportQuality]
+
 [RoutineDef,PZBSaveRefacetState,
     [RoutineCall,PZBResolveBridgePaths]
     [VarSet,PZBRefacetState(0),pzbRefacetFacetType]
@@ -554,10 +562,7 @@
 [IButton,"ZPlugin:Plasticity Bridge:Import From Plasticity","Fetch visible Plasticity meshes through Rust DLL, write GoZ, then import them",
     [RoutineCall,PZBResolveBridgePaths]
     [VarSet,quality,"normal"]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] <= 1,[VarSet,quality,"low"]]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 3,[VarSet,quality,"high"]]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 4,[VarSet,quality,"ultra"]]
-    [If,[IGet,"ZPlugin:Plasticity Bridge:Quality"] >= 5,[VarSet,quality,"extreme"]]
+    [RoutineCall,PZBGetImportQuality,quality]
     [VarSet,importOriginalID,-1]
     [VarSet,importOriginalFolder,""]
     [If,[IGet,"Transform:Edit"] == 1,
@@ -592,6 +597,34 @@
         ,
             [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
         ]
+    ]
+,,1,,,.18]
+[PD]
+[PenMove,0,12]
+
+[IButton,"ZPlugin:Plasticity Bridge:Reimport Active","Reimport only the active PZB SubTool using current Quality",
+    [RoutineCall,PZBResolveBridgePaths]
+    [VarSet,pzbCurrentStableID,0]
+    [RoutineCall,PZBCollectActiveStableID,pzbCurrentStableID]
+    [If,pzbCurrentStableID > 0,
+        [VarSet,quality,"normal"]
+        [RoutineCall,PZBGetImportQuality,quality]
+        [VarSet,PZBRefacetCleanupRequest(0),0]
+        [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+        [VarSet,pzbActiveSubToolID,[SubToolGetID]]
+        [VarSet,importStart,[ZBrushInfo,2]]
+        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_reimport_active_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",pzbCurrentStableID,"|",pzbActiveSubToolID],0]]
+        [VarSet,importAfterCall,[ZBrushInfo,2]]
+        [VarSet,importDelta,[Val,importAfterCall - importStart]]
+        [If,importResult > 0,
+            [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|active_reimport_before_zscript_load importResult=",importResult," script=",importScriptPath],0]]
+            [FileNameSetNext,importScriptPath]
+            [IPress,"ZScript:Load"]
+        ,
+            [Note,[StrMerge,"Active reimport failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
+        ]
+    ,
+        [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
     ]
 ,,1,,,.18]
 [PD]
