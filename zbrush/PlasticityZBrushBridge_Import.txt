@@ -9,7 +9,7 @@
 [VarDef,maxObjects,128]
 [VarDef,PZBList(7),""]
 [VarDef,bridgeDir,"C:\Users\Public\Documents\PlasticityZBrushBridge"]
-[VarDef,rustDllPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,rustDllPath,"ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
 [VarDef,GoZProjectsPath,""]
 [VarDef,GoZBrushPath,""]
 

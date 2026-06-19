@@ -10,7 +10,7 @@
 [VarDef,logPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\bridge.log"]
 [VarDef,pzbRefacetStateFile,"C:\Users\Public\Documents\PlasticityZBrushBridge\refacet_state.zvr"]
 [VarDef,openLogCmd,"C:\Users\Public\Documents\PlasticityZBrushBridge\commands\open_log.cmd"]
-[VarDef,rustDllPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
+[VarDef,rustDllPath,"ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
 [VarDef,importScriptPath,"C:\Users\Public\Documents\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
