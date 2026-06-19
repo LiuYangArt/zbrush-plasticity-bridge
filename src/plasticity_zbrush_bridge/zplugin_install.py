@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import filecmp
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -171,5 +172,162 @@ def _archive_legacy_plugin_files(target_dir: Path) -> None:
             path.rename(target_dir / f"{path.name}.bak-{stamp}")
 
 
-def install_result_json(result: ZPluginInstallResult) -> str:
+DEFAULT_ZBRUSH_2026_INSTALL_ROOT = Path("C:/Program Files/Maxon ZBrush 2026")
+PYTHON_2026_PLUGIN_SOURCE = "plasticity_zbrush_bridge_2026.py"
+PYTHON_2026_INIT_SOURCE = "init.py"
+PYTHON_2026_CONFIG_NAME = "plasticity_zbrush_bridge_2026_config.json"
+PYTHON_2026_PLUGIN_DIR_NAME = "PlasticityZBrushBridge2026"
+ZBRUSH_PLUGIN_PATH_ENV = "ZBRUSH_PLUGIN_PATH"
+PYTHONPATH_ENV = "PYTHONPATH"
+
+
+@dataclass
+class ZPlugin2026PythonInstallResult:
+    plugin_source_path: str
+    config_path: str
+    rust_dll_path: str
+    bridge_dir: str
+    zbrush_plugin_path: str
+    pythonpath: str
+
+
+def _default_zbrush_2026_python_plugin_dir() -> Path:
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        maxon_root = Path(appdata) / "Maxon"
+        for profile in sorted(maxon_root.glob("Maxon ZBrush 2026*")):
+            if profile.is_dir():
+                return profile / "ZStartup" / "PythonPlugins" / PYTHON_2026_PLUGIN_DIR_NAME
+    return DEFAULT_ZBRUSH_2026_INSTALL_ROOT / "ZData" / "Python" / "Plugins" / PYTHON_2026_PLUGIN_DIR_NAME
+
+
+def _read_user_environment_variable(name: str) -> str:
+    if os.name != "nt":
+        return os.environ.get(name, "")
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, _value_type = winreg.QueryValueEx(key, name)
+            return str(value)
+    except FileNotFoundError:
+        return os.environ.get(name, "")
+
+
+def _set_user_environment_variable(name: str, value: str) -> None:
+    os.environ[name] = value
+    if os.name != "nt":
+        return
+    import ctypes
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        value_type = winreg.REG_EXPAND_SZ if "%" in value else winreg.REG_SZ
+        winreg.SetValueEx(key, name, 0, value_type, value)
+
+    hwnd_broadcast = 0xFFFF
+    wm_settingchange = 0x001A
+    smto_abort_if_hung = 0x0002
+    result = ctypes.c_ulong()
+    ctypes.windll.user32.SendMessageTimeoutW(
+        hwnd_broadcast,
+        wm_settingchange,
+        0,
+        "Environment",
+        smto_abort_if_hung,
+        1000,
+        ctypes.byref(result),
+    )
+
+
+def _same_env_path(left: str, right: Path) -> bool:
+    try:
+        return Path(os.path.expandvars(left.strip('"'))).resolve() == right.resolve()
+    except OSError:
+        return left.strip('"').casefold() == str(right).casefold()
+
+
+def _read_env_path(name: str, update_user_env: bool) -> str:
+    return _read_user_environment_variable(name) if update_user_env else os.environ.get(name, "")
+
+
+def _write_env_path(name: str, value: str, update_user_env: bool) -> None:
+    if update_user_env:
+        _set_user_environment_variable(name, value)
+    else:
+        os.environ[name] = value
+
+
+def _ensure_env_path(name: str, plugin_dir: Path, update_user_env: bool) -> str:
+    existing = _read_env_path(name, update_user_env)
+    parts = [part for part in existing.split(";") if part]
+    if not any(_same_env_path(part, plugin_dir) for part in parts):
+        parts.append(str(plugin_dir))
+    value = ";".join(parts)
+    _write_env_path(name, value, update_user_env)
+    return value
+
+
+def _remove_env_path(name: str, plugin_dir: Path, update_user_env: bool) -> str:
+    existing = _read_env_path(name, update_user_env)
+    parts = [part for part in existing.split(";") if part and not _same_env_path(part, plugin_dir)]
+    value = ";".join(parts)
+    _write_env_path(name, value, update_user_env)
+    return value
+
+
+def _copy_python_2026_plugin_files(source_dir: Path, target_dir: Path) -> Path:
+    source = source_dir / PYTHON_2026_PLUGIN_SOURCE
+    if not source.exists():
+        raise FileNotFoundError(f"ZBrush 2026 Python plugin source not found: {source}")
+
+    init_source = source_dir / PYTHON_2026_INIT_SOURCE
+    if not init_source.exists():
+        raise FileNotFoundError(f"ZBrush 2026 Python init source not found: {init_source}")
+
+    target = target_dir / PYTHON_2026_PLUGIN_SOURCE
+    shutil.copy2(source, target)
+    shutil.copy2(init_source, target_dir / PYTHON_2026_INIT_SOURCE)
+    return target
+
+
+def install_zplugin_2026_python(
+    plugin_dir: Path | None = None,
+    bridge_dir: Path | None = None,
+    server: str = "localhost:8980",
+    quality: str = "normal",
+    update_user_env: bool = True,
+) -> ZPlugin2026PythonInstallResult:
+    target_dir = plugin_dir or _default_zbrush_2026_python_plugin_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    project_root = Path(__file__).resolve().parents[2]
+    source_dir = project_root / "zbrush2026_python"
+
+    bridge = ensure_bridge_dir(bridge_dir or default_bridge_dir_for_zplugs64(target_dir))
+    (bridge / "results").mkdir(parents=True, exist_ok=True)
+
+    rust_dll = _install_rust_dll(source_dir, target_dir)
+    if rust_dll is None:
+        raise FileNotFoundError("Rust DLL build output not found after cargo build")
+
+    target = _copy_python_2026_plugin_files(source_dir, target_dir)
+
+    config = {
+        "server": server,
+        "quality": quality,
+        "bridge_dir": str(bridge),
+        "rust_dll_path": str(rust_dll),
+        "plugin_source_path": str(target),
+        "zbrush_plugin_path_env": ZBRUSH_PLUGIN_PATH_ENV,
+        "pythonpath_env": PYTHONPATH_ENV,
+    }
+    config_path = target_dir / PYTHON_2026_CONFIG_NAME
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    pythonpath = _ensure_env_path(PYTHONPATH_ENV, target_dir, update_user_env)
+    zbrush_plugin_path = _remove_env_path(ZBRUSH_PLUGIN_PATH_ENV, target_dir, update_user_env)
+    return ZPlugin2026PythonInstallResult(str(target), str(config_path), str(rust_dll), str(bridge), zbrush_plugin_path, pythonpath)
+
+
+def install_result_json(result: ZPluginInstallResult | ZPlugin2026PythonInstallResult) -> str:
     return json.dumps(asdict(result), indent=2)

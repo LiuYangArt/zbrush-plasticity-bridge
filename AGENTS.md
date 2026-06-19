@@ -46,7 +46,7 @@ python -m venv .venv
 - 优先保留 agent 可读日志和 artifacts 路径。
 - 修改协议前先参考 Plasticity Blender 插件里的 `client.py`。
 - ZScript 必须兼容 ZBrush 2022，避免使用新版本未知命令。
-- 开发阶段每次改完东西，需要在回复中带上: 需要reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
+- 开发ZScript版本时每次改完东西，需要在回复中带上: 需要reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
 - 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
 - 修改 ZBrush Rust DLL / `[FileExecute]` 路线前必须使用项目 skill：`skills/zbrush-rust-dll`。
 - ZBrush 插件 DLL 放在 `ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll` 对应的插件资源目录；不要在 ZScript 里写死 `C:/Program Files/...` 绝对路径。

@@ -33,3 +33,22 @@ ZStartup\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll
 ```
 
 GoZ import script 会复制到桥接目录；若已有实机编译的 `zbrush/PlasticityZBrushBridge_Import.zsc`，安装会优先复制 `.zsc`，否则复制 `.txt` 源码用于实机编译/验证。
+
+## ZBrush 2026 Python 旁路版
+
+不覆盖 2022 ZScript 插件。ZBrush 2026 Python 插件按官方方式通过 `PYTHONPATH` 中的 `init.py` 自动加载：
+
+```powershell
+.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin-2026-python
+```
+
+安装内容默认位于：
+
+```text
+%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\init.py
+%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\plasticity_zbrush_bridge_2026.py
+%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\plasticity_zbrush_bridge_2026_config.json
+%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\PlasticityZBrushBridge\PlasticityZBrushBridge.dll
+```
+
+安装器会把该目录追加到用户环境变量 `PYTHONPATH`，并从 `ZBRUSH_PLUGIN_PATH` 移除旧入口；重启 ZBrush 后显示 `Plasticity Bridge 2026` 面板。
