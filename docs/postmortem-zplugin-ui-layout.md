@@ -210,3 +210,21 @@ Refacet `Facet Type` 默认改为 `2 Quad`，UI 去掉 `3 Ngon` / `Convex Ngons`
 #### Fix
 
 运行时目录迁到 ZBrush 官方 Public plugin data：`ZPUBLIC_ZPluginData/PlasticityZBrushBridge/`，安装器按 ZBrush 版本写入 `ZBrushData{version}/ZPluginData`。Refacet 状态改为 `refacet_state_v2.zvr` + `refacet_state_version.zvr`，只有 version 匹配才加载；缺失或旧版本时重建默认参数并用 `Note` 提示参数已 reset。
+
+### 2026-06-20 Refacet width label reload and slider clipping
+
+#### Symptom
+
+`Use Min W` / `Use Max W` 改名后，用户 reload 安装目录 `.txt` 仍看到旧 UI；同步安装目录后，`Max Width` slider 的滑条区域又在窄 ZPlugin palette 中不可见。
+
+#### Root cause
+
+第一次只修改了仓库源码 `zbrush/PlasticityZBrushBridge.txt`，没有同步到 `C:/Program Files/Pixologic/ZBrush 2022/ZStartup/ZPlugs64/PlasticityZBrushBridge.txt`。随后把 `ISlider` 控件名也从短名 `Min W` / `Max W` 改成长名 `Min Width` / `Max Width`，ZBrush 2022 窄面板会让 slider 标题挤占滑条/数值区域；`Curve Len` 可见是因为 slider 控件名更短。
+
+#### Fix
+
+运行 `install-zplugin` 同步安装目录。仅把 `ISwitch` 控件名改为 `Use Min Width` / `Use Max Width`；对应数值 `ISlider` 继续使用短控件名 `Min W` / `Max W`，tooltip 保持 `Min Width value` / `Max Width value`。
+
+#### Regression coverage
+
+修改 ZScript UI 后必须检查仓库源码和安装目录两份 `.txt` 的命中文案；长标签只放在开关或 tooltip，slider 控件名保持短，避免挤掉滑条。
