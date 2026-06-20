@@ -103,6 +103,34 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertEqual(len(list(zplugs.glob("PlasticityZBrushBridge.zsc.bak-*"))), 0)
 
 
+    def test_install_writes_actionable_plasticity_connection_failure_notes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zplugs = root / "ZPlugs64"
+            bridge = root / "bridge"
+            zplugs.mkdir()
+
+            result = install_zplugin(
+                zplugs,
+                bridge,
+                python_exe=Path("C:/Python/python.exe"),
+                server="localhost:8980",
+            )
+            plugin_text = Path(result.plugin_source_path).read_text(encoding="utf-8")
+
+            for action in ("Import", "Reimport", "Refacet", "Send"):
+                self.assertIn(
+                    f"{action} failed: could not connect to Plasticity server ",
+                    plugin_text,
+                )
+            self.assertIn("1. Start Plasticity.", plugin_text)
+            self.assertIn("2. Enable Plasticity server.", plugin_text)
+            self.assertIn("3. Confirm the server port is 8980.", plugin_text)
+            self.assertNotIn("Rust DLL import failed result=", plugin_text)
+            self.assertNotIn("Active reimport failed result=", plugin_text)
+            self.assertNotIn("Refacet failed result=", plugin_text)
+            self.assertNotIn("Rust DLL send failed result=", plugin_text)
+
     def test_install_default_bridge_dir_uses_zbrush_plugin_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
