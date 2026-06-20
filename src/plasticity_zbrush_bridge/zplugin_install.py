@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from pathlib import Path
 
 from .goz_paths import default_goz_paths, goz_path_text
@@ -44,7 +43,7 @@ def install_zplugin(
     if not source.exists():
         raise FileNotFoundError(f"ZPlugin source not found: {source}")
 
-    _archive_legacy_plugin_files(target_dir)
+    _delete_stale_plugin_files(target_dir)
 
     bridge = ensure_bridge_dir(bridge_dir or default_bridge_dir_for_zplugs64(target_dir))
     helper = python_exe or Path(sys.executable)
@@ -60,7 +59,7 @@ def install_zplugin(
 
     _install_rust_dll(project_zbrush_dir, target_dir)
     rust_dll_path = DEFAULT_RUST_DLL_PATH
-    import_script = _install_import_script(project_zbrush_dir, bridge, rust_dll_path)
+    import_script = _install_import_script(project_zbrush_dir, target_dir / PLUGIN_NAME, bridge, rust_dll_path)
 
     target = target_dir / f"{PLUGIN_NAME}.txt"
     plugin_text = _replace_zscript_placeholders(source.read_text(encoding="utf-8"), bridge, rust_dll_path)
@@ -68,10 +67,7 @@ def install_zplugin(
         r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\bridge_helper.cmd",
         str(launcher),
     )
-    plugin_text = plugin_text.replace(
-        r"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt",
-        str(import_script),
-    )
+
     plugin_text = plugin_text.replace('[VarDef,server,"localhost:8980"]', f'[VarDef,server,"{server}"]')
     target.write_text(plugin_text, encoding="utf-8")
 
@@ -152,24 +148,29 @@ def _write_open_log_wrapper(commands_dir: Path, bridge: Path) -> None:
     )
 
 
-def _install_import_script(project_zbrush_dir: Path, bridge: Path, rust_dll_path: str) -> Path:
-    txt = project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
-    zsc = project_zbrush_dir / "PlasticityZBrushBridge_Import.zsc"
-    source = txt if txt.exists() else zsc
+def _install_import_script(project_zbrush_dir: Path, plugin_resources: Path, bridge: Path, rust_dll_path: str) -> Path:
+    source = project_zbrush_dir / "PlasticityZBrushBridge_Import.txt"
     if not source.exists():
         raise FileNotFoundError(f"ZBrush import script source not found: {source}")
-    target = bridge / source.name
+    plugin_resources.mkdir(parents=True, exist_ok=True)
+    target = plugin_resources / source.name
     script_text = _replace_zscript_placeholders(source.read_text(encoding="utf-8"), bridge, rust_dll_path)
     target.write_text(script_text, encoding="utf-8")
+    stale_zsc = plugin_resources / "PlasticityZBrushBridge_Import.zsc"
+    if stale_zsc.exists():
+        stale_zsc.unlink()
     return target
 
 
-def _archive_legacy_plugin_files(target_dir: Path) -> None:
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+def _delete_stale_plugin_files(target_dir: Path) -> None:
     for name in ("ZBrushPlasticityBridge.txt", "PlasticityZBrushBridge.zsc"):
         path = target_dir / name
         if path.exists():
-            path.rename(target_dir / f"{path.name}.bak-{stamp}")
+            path.unlink()
+    for pattern in ("ZBrushPlasticityBridge.txt.bak-*", "PlasticityZBrushBridge.zsc.bak-*"):
+        for path in target_dir.glob(pattern):
+            if path.is_file():
+                path.unlink()
 
 
 DEFAULT_ZBRUSH_2026_INSTALL_ROOT = Path("C:/Program Files/Maxon ZBrush 2026")

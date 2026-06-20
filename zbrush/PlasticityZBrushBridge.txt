@@ -17,7 +17,7 @@
 [VarDef,openLogCmd,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\commands\open_log.cmd"]
 [VarDef,rustDllPath,"PlasticityZBrushBridge\PlasticityZBrushBridge.dll"]
 [VarDef,rustDllPathFile,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\rust_dll_path.zvr"]
-[VarDef,importScriptPath,"C:\Users\Public\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge\PlasticityZBrushBridge_Import.txt"]
+[VarDef,importScriptPath,"PlasticityZBrushBridge\PlasticityZBrushBridge_Import.zsc"]
 [VarDef,server,"localhost:8980"]
 [VarDef,noop,0]
 [VarDef,pzbDensityValue,0]
@@ -64,6 +64,13 @@
 [RoutineDef,PZBResolveRustDllPath,
     [VarSet,rustDllPath,[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge.dll"]]
     [RoutineCall,PZBAdjustPath,rustDllPath]
+    [VarSet,importScriptPath,[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge_Import.zsc"]]
+    [If,[FileExists,importScriptPath],
+        [VarSet,noop,0]
+    ,
+        [VarSet,importScriptPath,[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge_Import.txt"]]
+    ]
+    [RoutineCall,PZBAdjustPath,importScriptPath]
     [VarSet,pzbEnsureBridgeDirResult,[FileExecute,rustDllPath,"pzb_ensure_bridge_dir",bridgeDir,0]]
     [If,[StrLength,rustDllPathFile] > 0,
         [VarSave,rustDllPath,rustDllPathFile]
@@ -81,7 +88,6 @@
     [VarSet,pzbRefacetCleanupFile,[StrMerge,bridgeDir,"refacet_cleanup.zvr"]]
     [VarSet,openLogCmd,[StrMerge,bridgeDir,"commands/open_log.cmd"]]
     [VarSet,rustDllPathFile,[StrMerge,bridgeDir,"rust_dll_path.zvr"]]
-    [VarSet,importScriptPath,[StrMerge,bridgeDir,"PlasticityZBrushBridge_Import.txt"]]
 ]
 
 [RoutineCall,PZBResolveBridgePaths]
@@ -458,7 +464,11 @@
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
         ,
-            [Note,[StrMerge,"Refacet failed result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s. If mesh is too dense, lower Refacet precision/increase tolerance. Details: results/refacet_from_plasticity_native.json and bridge.log."],,5]
+            [Note,[StrMerge,"Refacet failed: could not connect to Plasticity server ",server,".
+1. Start Plasticity.
+2. Enable Plasticity server.
+3. Confirm the server port is 8980.
+Details: result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s; see bridge.log/results."],,7]
         ]
     ]
 ,pzbRefacetIDs]
@@ -589,7 +599,11 @@
                 [Note,[StrMerge,"No changed Plasticity meshes delta=",importDelta,"s"],,2]
             ]
         ,
-            [Note,[StrMerge,"Rust DLL import failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
+            [Note,[StrMerge,"Import failed: could not connect to Plasticity server ",server,".
+1. Start Plasticity.
+2. Enable Plasticity server.
+3. Confirm the server port is 8980.
+Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results."],,7]
         ]
     ]
 ,,1,,,.18]
@@ -615,7 +629,11 @@
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
         ,
-            [Note,[StrMerge,"Active reimport failed result=",importResult," delta=",importDelta,"s. Check bridge.log/results."],,3]
+            [Note,[StrMerge,"Reimport failed: could not connect to Plasticity server ",server,".
+1. Start Plasticity.
+2. Enable Plasticity server.
+3. Confirm the server port is 8980.
+Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results."],,7]
         ]
     ,
         [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
@@ -727,7 +745,11 @@
         [If,sendResult > 0,
             [Note,[StrMerge,"Sent to Plasticity via Rust DLL delta=",sendDelta,"s"],,2]
         ,
-            [Note,[StrMerge,"Rust DLL send failed result=",sendResult," delta=",sendDelta,"s. Check bridge.log/results."],,3]
+            [Note,[StrMerge,"Send failed: could not connect to Plasticity server ",server,".
+1. Start Plasticity.
+2. Enable Plasticity server.
+3. Confirm the server port is 8980.
+Details: result=",sendResult," delta=",sendDelta,"s; see bridge.log/results."],,7]
         ]
     ,
         [Note,"No editable Tool. Enter Edit mode first.",,3]

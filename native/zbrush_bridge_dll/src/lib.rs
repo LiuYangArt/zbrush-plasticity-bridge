@@ -203,12 +203,13 @@ pub extern "C" fn pzb_send_to_plasticity(
         Ok(Ok(())) => 1.0,
         Ok(Err(error)) => {
             let (bridge_dir, _) = parse_send_input(optional_text_input);
-            let _ = write_failure_result(&bridge_dir, &error.to_string(), start);
+            let error_text = error.to_string();
+            let _ = write_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
                 &bridge_dir,
-                &format!("send_to_plasticity failed error={}", error),
+                &format!("send_to_plasticity failed error={}", error_text),
             );
-            -1.0
+            plasticity_error_result_code(&error_text)
         }
         Err(_) => -2.0,
     }
@@ -225,12 +226,13 @@ pub extern "C" fn pzb_import_from_plasticity(
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _) = parse_import_input(optional_text_input);
-            let _ = write_import_failure_result(&bridge_dir, &error.to_string(), start);
+            let error_text = error.to_string();
+            let _ = write_import_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
                 &bridge_dir,
-                &format!("import_from_plasticity failed error={}", error),
+                &format!("import_from_plasticity failed error={}", error_text),
             );
-            -1.0
+            plasticity_error_result_code(&error_text)
         }
         Err(_) => -2.0,
     }
@@ -248,12 +250,16 @@ pub extern "C" fn pzb_reimport_active_from_plasticity(
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _) = parse_reimport_active_input(optional_text_input);
-            let _ = write_refacet_failure_result(&bridge_dir, &error.to_string(), start);
+            let error_text = error.to_string();
+            let _ = write_refacet_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
                 &bridge_dir,
-                &format!("reimport_active_from_plasticity failed error={}", error),
+                &format!(
+                    "reimport_active_from_plasticity failed error={}",
+                    error_text
+                ),
             );
-            -1.0
+            plasticity_error_result_code(&error_text)
         }
         Err(_) => -2.0,
     }
@@ -271,12 +277,13 @@ pub extern "C" fn pzb_refacet_from_plasticity(
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _) = parse_refacet_input(optional_text_input);
-            let _ = write_refacet_failure_result(&bridge_dir, &error.to_string(), start);
+            let error_text = error.to_string();
+            let _ = write_refacet_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
                 &bridge_dir,
-                &format!("refacet_from_plasticity failed error={}", error),
+                &format!("refacet_from_plasticity failed error={}", error_text),
             );
-            -1.0
+            plasticity_error_result_code(&error_text)
         }
         Err(_) => -2.0,
     }
@@ -1070,6 +1077,29 @@ fn connect_plasticity(server: &str) -> Result<PlasticitySocket, Box<dyn std::err
         3,
     )?;
     Ok(socket)
+}
+
+fn plasticity_error_result_code(error: &str) -> c_float {
+    if is_plasticity_connection_error(error) {
+        -10.0
+    } else {
+        -1.0
+    }
+}
+
+fn is_plasticity_connection_error(error: &str) -> bool {
+    let normalized = error.to_ascii_lowercase();
+    normalized.contains("connection refused")
+        || normalized.contains("failed to connect")
+        || normalized.contains("unable to connect")
+        || normalized.contains("could not connect")
+        || normalized.contains("tcp connect error")
+        || normalized.contains("os error 10061")
+        || normalized.contains("os error 10060")
+        || normalized.contains("actively refused")
+        || normalized.contains("connection timed out")
+        || normalized.contains("timed out")
+        || normalized.contains("could not resolve")
 }
 
 fn handshake(
@@ -2592,12 +2622,12 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 mod tests {
     use super::{
         build_import_incremental_plan, clear_refacet_state, is_different_plasticity_file,
-        is_websocket_size_limit_error, owned_goz_file_stem, parse_refacet_input,
-        plasticity_websocket_config, refacet_failure_user_message, sanitize_zbrush_subtool_name,
-        should_delete_refacet_active_subtool, should_force_import_for_quality,
-        write_import_object_list, write_import_subtool_actions, BridgeMetadata, ImportMeshResult,
-        ImportedObjectMetadata, MeshData, PLASTICITY_WS_MAX_FRAME_SIZE,
-        PLASTICITY_WS_MAX_MESSAGE_SIZE,
+        is_plasticity_connection_error, is_websocket_size_limit_error, owned_goz_file_stem,
+        parse_refacet_input, plasticity_websocket_config, refacet_failure_user_message,
+        sanitize_zbrush_subtool_name, should_delete_refacet_active_subtool,
+        should_force_import_for_quality, write_import_object_list, write_import_subtool_actions,
+        BridgeMetadata, ImportMeshResult, ImportedObjectMetadata, MeshData,
+        PLASTICITY_WS_MAX_FRAME_SIZE, PLASTICITY_WS_MAX_MESSAGE_SIZE,
     };
 
     #[test]
@@ -2639,6 +2669,25 @@ mod tests {
         let user_message = refacet_failure_user_message(error);
         assert!(user_message.contains("Plasticity returned a mesh response larger"));
         assert!(user_message.contains("Lower Refacet precision"));
+    }
+
+    #[test]
+    fn plasticity_connection_errors_are_classified_for_zscript() {
+        assert!(is_plasticity_connection_error(
+            "IO error: Connection refused (os error 10061)"
+        ));
+        assert!(is_plasticity_connection_error(
+            "Tcp connect error: No connection could be made because the target machine actively refused it."
+        ));
+        assert!(is_plasticity_connection_error(
+            "URL error: Unable to connect to ws://localhost:8980/"
+        ));
+        assert!(is_plasticity_connection_error(
+            "IO error: connection timed out (os error 10060)"
+        ));
+        assert!(!is_plasticity_connection_error(
+            "Plasticity returned no visible or available mesh objects"
+        ));
     }
 
     #[test]

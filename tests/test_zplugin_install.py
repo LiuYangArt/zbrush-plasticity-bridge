@@ -17,6 +17,7 @@ class ZPluginInstallTests(unittest.TestCase):
             zplugs.mkdir()
             (zplugs / "ZBrushPlasticityBridge.txt").write_text("legacy", encoding="utf-8")
             (zplugs / "PlasticityZBrushBridge.zsc").write_text("invalid", encoding="utf-8")
+            (zplugs / "PlasticityZBrushBridge.zsc.bak-old").write_text("old backup", encoding="utf-8")
             result = install_zplugin(zplugs, bridge, python_exe=Path("C:/Python/python.exe"), server="localhost:8980")
             plugin_path = Path(result.plugin_source_path)
             config_path = Path(result.config_path)
@@ -27,6 +28,10 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertTrue((bridge / "commands").exists())
             self.assertTrue((bridge / "results").exists())
             self.assertTrue((zplugs / "PlasticityZBrushBridge" / "PlasticityZBrushBridge.dll").exists())
+            self.assertTrue((zplugs / "PlasticityZBrushBridge" / "PlasticityZBrushBridge_Import.txt").exists())
+            self.assertFalse((zplugs / "PlasticityZBrushBridge" / "PlasticityZBrushBridge_Import.zsc").exists())
+            self.assertFalse((bridge / "PlasticityZBrushBridge_Import.txt").exists())
+            self.assertFalse((bridge / "PlasticityZBrushBridge_Import.zsc").exists())
             self.assertTrue((bridge / "commands" / "open_log.cmd").exists())
             launcher = bridge / "bridge_helper.cmd"
             self.assertTrue(launcher.exists())
@@ -86,28 +91,16 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertNotIn("PZBWaitAndImportGoZ", plugin_text)
             self.assertNotIn("[Delay,0.5]", plugin_text)
             self.assertEqual(Path(config["import_script_path"]).name, "PlasticityZBrushBridge_Import.txt")
-            import_script_text = Path(config["import_script_path"]).read_text(encoding="utf-8")
+            self.assertEqual(Path(config["import_script_path"]).parent, zplugs / "PlasticityZBrushBridge")
             self.assertTrue(Path(config["import_script_path"]).exists())
-            self.assertIn(str(Path(config["import_script_path"])), plugin_text)
-            self.assertIn('[VarDef,rustDllPath,""]', import_script_text)
-            self.assertIn("VarLoad,rustDllPath,rustDllPathFile", import_script_text)
-            self.assertIn("rust_dll_path.zvr", import_script_text)
-            self.assertIn("FileExecute,rustDllPath", import_script_text)
-            self.assertNotIn("PlasticityZBrushBridge/PlasticityZBrushBridge.dll", import_script_text.replace("\\", "/"))
-            self.assertNotIn("ZBRUSH_ZSTARTUP", import_script_text)
-            self.assertIn("refacet_cleanup.zvr", import_script_text)
-            self.assertIn("ZPUBLIC_ZPluginData/PlasticityZBrushBridge/", import_script_text)
-            self.assertIn("refacet_cleanup_start", import_script_text)
-            self.assertIn("delete_subtool_ids", import_script_text)
-            self.assertIn("PZBDeleteSubToolByID", import_script_text)
-            self.assertIn("Tool:Geometry:Optimize Points Order", import_script_text)
-            self.assertIn("Tool:Geometry:WeldPoints", import_script_text)
-            self.assertNotIn(str(zplugs), import_script_text)
+            self.assertIn("PlasticityZBrushBridge/PlasticityZBrushBridge_Import.txt", plugin_text.replace("\\", "/"))
+            self.assertIn('[FileNameResolvePath,"PlasticityZBrushBridge/PlasticityZBrushBridge_Import.txt"]', plugin_text)
+            self.assertNotIn('[StrMerge,bridgeDir,"PlasticityZBrushBridge_Import.txt"]', plugin_text)
             self.assertNotIn("--launch-zbrush-import", plugin_text)
             self.assertFalse((zplugs / "ZBrushPlasticityBridge.txt").exists())
             self.assertFalse((zplugs / "PlasticityZBrushBridge.zsc").exists())
-            self.assertEqual(len(list(zplugs.glob("ZBrushPlasticityBridge.txt.bak-*"))), 1)
-            self.assertEqual(len(list(zplugs.glob("PlasticityZBrushBridge.zsc.bak-*"))), 1)
+            self.assertEqual(len(list(zplugs.glob("ZBrushPlasticityBridge.txt.bak-*"))), 0)
+            self.assertEqual(len(list(zplugs.glob("PlasticityZBrushBridge.zsc.bak-*"))), 0)
 
 
     def test_install_default_bridge_dir_uses_zbrush_plugin_data(self):
@@ -125,13 +118,13 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertTrue(Path(config["bridge_dir"]).exists())
             self.assertTrue(Path(config["bridge_dir"]).is_relative_to(public))
             plugin_text = Path(result.plugin_source_path).read_text(encoding="utf-8")
-            import_script_text = Path(config["import_script_path"]).read_text(encoding="utf-8")
             expected_goz_project = (public / "Pixologic" / "GoZProjects" / "Default").resolve(strict=False).as_posix() + "/"
             expected_gozbrush = (public / "Pixologic" / "GoZBrush").resolve(strict=False).as_posix() + "/"
             self.assertIn(f'[VarDef,GoZProjectsPath,"{expected_goz_project}"]', plugin_text)
             self.assertIn(f'[VarDef,GoZBrushPath,"{expected_gozbrush}"]', plugin_text)
-            self.assertIn(f'[VarDef,GoZProjectsPath,"{expected_goz_project}"]', import_script_text)
-            self.assertIn(f'[VarDef,GoZBrushPath,"{expected_gozbrush}"]', import_script_text)
+            self.assertEqual(Path(config["import_script_path"]).parent, zplugs / "PlasticityZBrushBridge")
+            self.assertEqual(Path(config["import_script_path"]).name, "PlasticityZBrushBridge_Import.txt")
+            self.assertTrue(Path(config["import_script_path"]).exists())
 
     def test_install_default_bridge_dir_uses_maxon_profile_plugin_data(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,24 +138,15 @@ class ZPluginInstallTests(unittest.TestCase):
             config = json.loads(Path(result.config_path).read_text(encoding="utf-8"))
             bridge_dir = Path(config["bridge_dir"])
             plugin_text = Path(result.plugin_source_path).read_text(encoding="utf-8")
-            import_script_text = Path(config["import_script_path"]).read_text(encoding="utf-8")
             self.assertEqual(bridge_dir, maxon_root / "PluginData" / "PlasticityZBrushBridge")
             self.assertTrue(bridge_dir.exists())
             self.assertFalse(bridge_dir.is_relative_to(public))
             self.assertIn("PlasticityZBrushBridge/PlasticityZBrushBridge.dll", plugin_text.replace("\\", "/"))
-            self.assertIn('[VarDef,rustDllPath,""]', import_script_text)
-            self.assertIn("VarLoad,rustDllPath,rustDllPathFile", import_script_text)
-            self.assertIn("rust_dll_path.zvr", import_script_text)
-            self.assertIn("FileExecute,rustDllPath", import_script_text)
-            self.assertNotIn("PlasticityZBrushBridge/PlasticityZBrushBridge.dll", import_script_text.replace("\\", "/"))
+            self.assertEqual(Path(config["import_script_path"]).parent, zplugs / "PlasticityZBrushBridge")
+            self.assertEqual(Path(config["import_script_path"]).name, "PlasticityZBrushBridge_Import.txt")
+            self.assertTrue(Path(config["import_script_path"]).exists())
             self.assertNotIn(str(zplugs), plugin_text)
-            self.assertNotIn(str(zplugs), import_script_text)
-            expected_goz_project = (public / "Pixologic" / "GoZProjects" / "Default").resolve(strict=False).as_posix() + "/"
-            expected_gozbrush = (public / "Pixologic" / "GoZBrush").resolve(strict=False).as_posix() + "/"
-            self.assertIn(f'[VarDef,GoZProjectsPath,"{expected_goz_project}"]', import_script_text)
-            self.assertIn(f'[VarDef,GoZBrushPath,"{expected_gozbrush}"]', import_script_text)
             self.assertNotIn("ZBRUSH_ZSTARTUP", plugin_text)
-            self.assertNotIn("ZBRUSH_ZSTARTUP", import_script_text)
 
     def test_install_default_bridge_dir_uses_documented_maxon_hash_profile(self):
         with tempfile.TemporaryDirectory() as tmp:

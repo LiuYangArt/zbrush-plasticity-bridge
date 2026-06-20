@@ -71,6 +71,15 @@ ZBrush 2022 的 `[ShellExecute]` 存在固定返回延迟；瓶颈不在 Python�
 
 回归：安装测试断言 `pzb_ensure_bridge_dir` 早于 `VarSave,rustDllPath,rustDllPathFile`。
 
+## 事故：分发包首次运行找不到 import 子脚本
+
+症状：只分发 `PlasticityZBrushBridge.zsc` 和 `ZPlugs64/PlasticityZBrushBridge/PlasticityZBrushBridge.dll` 时，删除 `ZPluginData/PlasticityZBrushBridge` 后点击 import，ZBrush 报 `Unable To Open File .../ZPluginData/PlasticityZBrushBridge/PlasticityZBrushBridge_Import`。
+
+根因：主插件会创建 `ZPluginData/PlasticityZBrushBridge` 运行时目录，但 `PlasticityZBrushBridge_Import.txt` 之前由 Python 安装器写入该目录。最终用户手动复制分发包时不会运行安装器，所以 import 子脚本缺失。
+
+修复：把必需的 import 子脚本当作插件资源，放到 `ZPlugs64/PlasticityZBrushBridge/` 随 DLL 一起分发；主插件优先从资源目录解析 `PlasticityZBrushBridge_Import.zsc`，开发安装时放 `.txt` 供 2022 reload/编译，运行时不再从 `ZPluginData` 加载。
+
+回归：安装测试断言 import `.txt` 安装到插件资源目录，删除 stale `.zsc`/`.bak-*`，且运行时 data 目录不再预置 import 子脚本。
 ## 回归验证
 
 ```powershell
