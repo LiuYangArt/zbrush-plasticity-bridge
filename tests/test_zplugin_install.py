@@ -124,13 +124,13 @@ class ZPluginInstallTests(unittest.TestCase):
             plugin_text = Path(result.plugin_source_path).read_text(encoding="utf-8")
 
             for action in ("Import", "Reimport", "Refacet", "Send"):
-                self.assertIn(
-                    f"{action} failed: could not connect to Plasticity server ",
-                    plugin_text,
-                )
-            self.assertIn("1. Start Plasticity.", plugin_text)
-            self.assertIn("2. Enable Plasticity server.", plugin_text)
-            self.assertIn("3. Confirm the server port is 8980.", plugin_text)
+                self.assertIn(f'[VarSet,pzbFailureOp,"{action}"]', plugin_text)
+            self.assertIn("could not connect to Plasticity server", plugin_text)
+            self.assertIn("Plasticity is connected, but returned no visible or available mesh objects", plugin_text)
+            self.assertIn("failed while fetching/refaceting mesh from Plasticity", plugin_text)
+            self.assertIn("Start Plasticity, enable server, confirm port 8980.", plugin_text)
+            self.assertIn("last_failure_message.txt", plugin_text)
+            self.assertIn("Technical: ", plugin_text)
             self.assertNotIn("Rust DLL import failed result=", plugin_text)
             self.assertNotIn("Active reimport failed result=", plugin_text)
             self.assertNotIn("Refacet failed result=", plugin_text)

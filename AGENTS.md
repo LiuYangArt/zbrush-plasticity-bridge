@@ -52,6 +52,7 @@ python -m venv .venv
 - 打 release 包必须使用项目 skill：`skills/zbrush-release-package`；release 包从 ZBrush 2022 已编译的 `.zsc` 和插件资源目录生成，不分发 `.txt` 源码。
 - 分发必需文件必须全部位于 `ZBRUSH_ZSTARTUP\ZPlugs64` 下：主插件放 `ZPlugs64\PlasticityZBrushBridge.zsc`，DLL/import 子脚本/其它必需资源放 `ZPlugs64\PlasticityZBrushBridge\`。禁止把插件启动、import、refacet、send 必需文件放到外部 `ZPluginData` / data folder 后再依赖用户已有目录，否则 release 包会缺文件。
 - ZBrush 插件 DLL 放在 `ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll` 对应的插件资源目录；不要在 ZScript 里写死 `C:/Program Files/...` 绝对路径。
+- 如果安装/复制 DLL 时发现 ZBrush 正在运行并锁住 PlasticityZBrushBridge.dll（如 WinError 32 / file is being used / copy PermissionError），不要反复重试；立即停止安装步骤并让用户关闭 ZBrush 后再继续。
 - 运行时 artifacts 只能放在 `%PUBLIC%\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge`：OBJ、metadata、log、results、临时状态/cache。这里的文件必须可由插件首次运行自行创建，不能作为 release 分发必需文件。
 - 性能敏感按钮不要用 Rust exe 替代 Python helper；只要走 `[ShellExecute]`，ZBrush 2022 仍有约 5 秒固定返回延迟。
 - UI 重叠/布局问题记录在 `docs/postmortem-zplugin-ui-layout.md`。

@@ -106,6 +106,40 @@
         ]
     ]
 ]
+[RoutineDef,PZBShowBridgeFailure,
+    [VarSet,pzbFailureDetail,""]
+    [VarSet,pzbFailureDetailFile,[StrMerge,bridgeDir,"\results\last_failure_message.txt"]]
+    [If,[FileExists,pzbFailureDetailFile],
+        [MemCreateFromFile,PZB_LastFailureMem,pzbFailureDetailFile]
+        [VarSet,pzbFailureDetailBytes,[MemReadString,PZB_LastFailureMem,pzbFailureDetail,0,1]]
+        [MemDelete,PZB_LastFailureMem]
+    ]
+    [VarSet,pzbFailureTail,[StrMerge,"Details: result=",pzbFailureResult," delta=",pzbFailureDelta,"s; see bridge.log/results."]]
+    [If,[StrLength,pzbFailureDetail] > 0,
+        [VarSet,pzbFailureTail,[StrMerge,"Details: result=",pzbFailureResult," delta=",pzbFailureDelta,"s
+Technical: ",pzbFailureDetail]]
+    ]
+    [If,pzbFailureResult == -10,
+        [Note,[StrMerge,pzbFailureOp," failed: could not connect to Plasticity server ",server,".
+Start Plasticity, enable server, confirm port 8980.
+",pzbFailureTail],,7]
+    ,
+        [If,pzbFailureResult == -20,
+            [Note,[StrMerge,pzbFailureOp," failed: Plasticity is connected, but returned no visible or available mesh objects.
+If normal import works, check Auto Refacet settings.
+",pzbFailureTail],,7]
+        ,
+            [If,pzbFailureResult == -30,
+                [Note,[StrMerge,pzbFailureOp," failed while fetching/refaceting mesh from Plasticity. Plasticity is reachable.
+Try disabling Auto Refacet or loosen Refacet settings.
+",pzbFailureTail],,7]
+            ,
+                [Note,[StrMerge,pzbFailureOp," failed.
+",pzbFailureTail],,7]
+            ]
+        ]
+    ]
+,pzbFailureOp,pzbFailureResult,pzbFailureDelta]
 
 [RoutineDef,PZBMoveActiveIntoPlasticity,
     [VarSet,pzbMoveTargetID,[SubToolGetID]]
@@ -469,11 +503,8 @@
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
         ,
-            [Note,[StrMerge,"Refacet failed: could not connect to Plasticity server ",server,".
-1. Start Plasticity.
-2. Enable Plasticity server.
-3. Confirm the server port is 8980.
-Details: result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s; see bridge.log/results."],,7]
+            [VarSet,pzbFailureOp,"Refacet"]
+            [RoutineCall,PZBShowBridgeFailure,pzbFailureOp,pzbRefacetResult,pzbRefacetDelta]
         ]
     ]
 ,pzbRefacetIDs]
@@ -619,11 +650,8 @@ Details: result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s; see bridge.log/
                 [Note,[StrMerge,"No changed Plasticity meshes delta=",importDelta,"s"],,2]
             ]
         ,
-            [Note,[StrMerge,"Import failed: could not connect to Plasticity server ",server,".
-1. Start Plasticity.
-2. Enable Plasticity server.
-3. Confirm the server port is 8980.
-Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results."],,7]
+            [VarSet,pzbFailureOp,"Import"]
+            [RoutineCall,PZBShowBridgeFailure,pzbFailureOp,importResult,importDelta]
         ]
     ]
 ,,1,,,.18]
@@ -663,11 +691,8 @@ Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results.
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
         ,
-            [Note,[StrMerge,"Reimport failed: could not connect to Plasticity server ",server,".
-1. Start Plasticity.
-2. Enable Plasticity server.
-3. Confirm the server port is 8980.
-Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results."],,7]
+            [VarSet,pzbFailureOp,"Reimport"]
+            [RoutineCall,PZBShowBridgeFailure,pzbFailureOp,importResult,importDelta]
         ]
     ,
         [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
@@ -783,11 +808,8 @@ Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results.
         [If,sendResult > 0,
             [Note,[StrMerge,"Sent to Plasticity via Rust DLL delta=",sendDelta,"s"],,2]
         ,
-            [Note,[StrMerge,"Send failed: could not connect to Plasticity server ",server,".
-1. Start Plasticity.
-2. Enable Plasticity server.
-3. Confirm the server port is 8980.
-Details: result=",sendResult," delta=",sendDelta,"s; see bridge.log/results."],,7]
+            [VarSet,pzbFailureOp,"Send"]
+            [RoutineCall,PZBShowBridgeFailure,pzbFailureOp,sendResult,sendDelta]
         ]
     ,
         [Note,"No editable Tool. Enter Edit mode first.",,3]

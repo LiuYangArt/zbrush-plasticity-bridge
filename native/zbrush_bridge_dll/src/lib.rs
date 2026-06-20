@@ -27,8 +27,8 @@ const BM_CLICK: u32 = 0x00F5;
 const WM_COMMAND: u32 = 0x0111;
 const IDOK: usize = 1;
 const CF_UNICODETEXT: u32 = 13;
-const PLASTICITY_WS_MAX_FRAME_SIZE: usize = 128 << 20;
-const PLASTICITY_WS_MAX_MESSAGE_SIZE: usize = 256 << 20;
+const PLASTICITY_WS_MAX_FRAME_SIZE: usize = 1024 << 20;
+const PLASTICITY_WS_MAX_MESSAGE_SIZE: usize = 1024 << 20;
 
 const MESSAGE_ADD_1: u32 = 1;
 const MESSAGE_UPDATE_1: u32 = 2;
@@ -1189,10 +1189,25 @@ fn connect_plasticity(server: &str) -> Result<PlasticitySocket, Box<dyn std::err
 }
 
 fn plasticity_error_result_code(error: &str) -> c_float {
+    match import_failure_kind(error) {
+        "connection" => -10.0,
+        "no_mesh" => -20.0,
+        "plasticity_api" | "size_limit" => -30.0,
+        _ => -1.0,
+    }
+}
+
+fn import_failure_kind(error: &str) -> &'static str {
     if is_plasticity_connection_error(error) {
-        -10.0
+        "connection"
+    } else if is_no_mesh_error(error) {
+        "no_mesh"
+    } else if is_websocket_size_limit_error(error) {
+        "size_limit"
+    } else if is_plasticity_api_error(error) {
+        "plasticity_api"
     } else {
-        -1.0
+        "unknown"
     }
 }
 
@@ -1209,6 +1224,20 @@ fn is_plasticity_connection_error(error: &str) -> bool {
         || normalized.contains("connection timed out")
         || normalized.contains("timed out")
         || normalized.contains("could not resolve")
+}
+
+fn is_no_mesh_error(error: &str) -> bool {
+    error
+        .to_ascii_lowercase()
+        .contains("no visible or available mesh objects")
+}
+
+fn is_plasticity_api_error(error: &str) -> bool {
+    let normalized = error.to_ascii_lowercase();
+    normalized.contains("forcibly closed")
+        || normalized.contains("connection reset")
+        || normalized.contains("refacet_some")
+        || normalized.contains("plasticity refacet")
 }
 
 fn handshake(
@@ -2769,8 +2798,9 @@ fn owned_goz_file_stem(stable_id: u32, display_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_import_incremental_plan, clear_refacet_state, is_different_plasticity_file,
-        is_plasticity_connection_error, is_websocket_size_limit_error, owned_goz_file_stem,
+        build_import_incremental_plan, clear_refacet_state, import_failure_kind,
+        import_failure_user_message, is_different_plasticity_file, is_plasticity_connection_error,
+        is_websocket_size_limit_error, last_failure_message_text, owned_goz_file_stem,
         parse_refacet_input, plasticity_websocket_config, refacet_failure_user_message,
         sanitize_zbrush_subtool_name, should_delete_refacet_active_subtool,
         should_force_import_for_quality, write_import_object_list, write_import_subtool_actions,
@@ -2801,8 +2831,10 @@ mod tests {
         assert!(!is_different_plasticity_file("ModelA", "ModelA"));
     }
     #[test]
-    fn plasticity_websocket_config_allows_large_refacet_frames() {
+    fn plasticity_websocket_config_allows_one_gib_refacet_frames() {
         let config = plasticity_websocket_config();
+        assert_eq!(PLASTICITY_WS_MAX_FRAME_SIZE, 1024 << 20);
+        assert_eq!(PLASTICITY_WS_MAX_MESSAGE_SIZE, 1024 << 20);
         assert_eq!(config.max_frame_size, Some(PLASTICITY_WS_MAX_FRAME_SIZE));
         assert_eq!(
             config.max_message_size,
@@ -2817,6 +2849,18 @@ mod tests {
         let user_message = refacet_failure_user_message(error);
         assert!(user_message.contains("Plasticity returned a mesh response larger"));
         assert!(user_message.contains("Lower Refacet precision"));
+    }
+    #[test]
+    fn last_failure_message_starts_with_exact_technical_error() {
+        let error = "Space limit exceeded: Message too long: 192162524 > 134217728";
+        let text = last_failure_message_text(
+            "refacet_from_plasticity_native",
+            error,
+            &refacet_failure_user_message(error),
+            "Lower Refacet precision.",
+        );
+        assert!(text.starts_with(error));
+        assert!(text.contains("Operation: refacet_from_plasticity_native"));
     }
 
     #[test]
@@ -2836,6 +2880,27 @@ mod tests {
         assert!(!is_plasticity_connection_error(
             "Plasticity returned no visible or available mesh objects"
         ));
+    }
+    #[test]
+    fn import_failures_are_classified_for_zscript() {
+        assert_eq!(
+            import_failure_kind("Plasticity returned no visible or available mesh objects"),
+            "no_mesh"
+        );
+        assert_eq!(
+            import_failure_kind(
+                "IO error: An existing connection was forcibly closed by the remote host. (os error 10054)"
+            ),
+            "plasticity_api"
+        );
+        assert_eq!(
+            import_failure_kind("URL error: Unable to connect to ws://localhost:8980/"),
+            "connection"
+        );
+        assert!(import_failure_user_message(
+            "Plasticity returned no visible or available mesh objects"
+        )
+        .contains("Plasticity is connected"));
     }
 
     #[test]
@@ -3076,10 +3141,21 @@ fn write_ping(
 
 fn write_failure_result(bridge_dir: &Path, error: &str, start: Instant) -> std::io::Result<()> {
     fs::create_dir_all(bridge_dir.join("results"))?;
+    let user_message = format!("Send failed. Technical error: {}", error);
+    let suggestion = "Check bridge.log and results/send_to_plasticity_native.json.";
+    write_last_failure_message(
+        bridge_dir,
+        "send_to_plasticity_native",
+        error,
+        &user_message,
+        suggestion,
+    )?;
     let json = format!(
-        "{{\n  \"ok\": false,\n  \"operation\": \"send_to_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\"\n}}\n",
+        "{{\n  \"ok\": false,\n  \"operation\": \"send_to_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\",\n  \"user_message\": \"{}\",\n  \"suggestion\": \"{}\"\n}}\n",
         start.elapsed().as_secs_f64() * 1000.0,
-        escape_json(error)
+        escape_json(error),
+        escape_json(&user_message),
+        escape_json(suggestion)
     );
     fs::write(
         bridge_dir
@@ -3088,16 +3164,30 @@ fn write_failure_result(bridge_dir: &Path, error: &str, start: Instant) -> std::
         json,
     )
 }
+
 fn write_import_failure_result(
     bridge_dir: &Path,
     error: &str,
     start: Instant,
 ) -> std::io::Result<()> {
     fs::create_dir_all(bridge_dir.join("results"))?;
+    let error_kind = import_failure_kind(error);
+    let user_message = import_failure_user_message(error);
+    let suggestion = import_failure_suggestion(error);
+    write_last_failure_message(
+        bridge_dir,
+        "import_from_plasticity_native",
+        error,
+        &user_message,
+        suggestion,
+    )?;
     let json = format!(
-        "{{\n  \"ok\": false,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\"\n}}\n",
+        "{{\n  \"ok\": false,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error_kind\": \"{}\",\n  \"error\": \"{}\",\n  \"user_message\": \"{}\",\n  \"suggestion\": \"{}\"\n}}\n",
         start.elapsed().as_secs_f64() * 1000.0,
-        escape_json(error)
+        escape_json(error_kind),
+        escape_json(error),
+        escape_json(&user_message),
+        escape_json(suggestion)
     );
     fs::write(
         bridge_dir
@@ -3105,6 +3195,54 @@ fn write_import_failure_result(
             .join("import_from_plasticity_native.json"),
         json,
     )
+}
+
+fn last_failure_message_text(
+    operation: &str,
+    error: &str,
+    user_message: &str,
+    suggestion: &str,
+) -> String {
+    let error_line = error.lines().next().unwrap_or(error).trim();
+    format!(
+        "{}\n{}\nSuggestion: {}\nOperation: {}\n",
+        error_line, user_message, suggestion, operation
+    )
+}
+
+fn write_last_failure_message(
+    bridge_dir: &Path,
+    operation: &str,
+    error: &str,
+    user_message: &str,
+    suggestion: &str,
+) -> std::io::Result<()> {
+    let results_dir = bridge_dir.join("results");
+    fs::create_dir_all(&results_dir)?;
+    fs::write(
+        results_dir.join("last_failure_message.txt"),
+        last_failure_message_text(operation, error, user_message, suggestion),
+    )
+}
+
+fn import_failure_user_message(error: &str) -> String {
+    match import_failure_kind(error) {
+        "connection" => format!("Could not connect to Plasticity server. Technical error: {}", error),
+        "no_mesh" => format!("Plasticity is connected, but returned no visible or available mesh objects. Technical error: {}", error),
+        "size_limit" => format!("Auto Refacet failed because Plasticity returned a mesh response larger than the plugin WebSocket safety limit. Technical error: {}", error),
+        "plasticity_api" => format!("Auto Refacet or Plasticity API failed while Plasticity was reachable. Technical error: {}", error),
+        _ => format!("Import failed. Technical error: {}", error),
+    }
+}
+
+fn import_failure_suggestion(error: &str) -> &'static str {
+    match import_failure_kind(error) {
+        "connection" => "Start Plasticity, enable the Plasticity server, and confirm port 8980.",
+        "no_mesh" => "Disable Auto Refacet to test normal import; if normal import works, inspect Auto Refacet parameters and bridge.log.",
+        "size_limit" => "Lower Refacet precision, increase tolerance/chord values, disable overly dense settings, or split the Plasticity object.",
+        "plasticity_api" => "Try disabling Auto Refacet. If normal import works, adjust Refacet settings or restart Plasticity before retrying.",
+        _ => "Check bridge.log and results/import_from_plasticity_native.json.",
+    }
 }
 
 fn is_websocket_size_limit_error(error: &str) -> bool {
@@ -3139,6 +3277,13 @@ fn write_refacet_failure_result(
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let user_message = refacet_failure_user_message(error);
     let suggestion = refacet_failure_suggestion(error);
+    write_last_failure_message(
+        bridge_dir,
+        "refacet_from_plasticity_native",
+        error,
+        &user_message,
+        suggestion,
+    )?;
     let json = format!(
         "{{\n  \"ok\": false,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"error\": \"{}\",\n  \"user_message\": \"{}\",\n  \"suggestion\": \"{}\"\n}}\n",
         elapsed_ms,
