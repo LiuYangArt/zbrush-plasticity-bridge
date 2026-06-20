@@ -81,8 +81,13 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertNotIn("Convex Ngons", plugin_text)
             self.assertIn("Optimize + Weld", plugin_text)
             self.assertIn("PZBRefacetCleanupRequest", plugin_text)
+            self.assertIn("pzbAutoRefacet", plugin_text)
+            self.assertIn("PZBRefacetState(21)", plugin_text)
+            self.assertIn("PZBRefacetStateVersion(0),3", plugin_text)
+            self.assertIn('ZPlugin:Plasticity Bridge:Auto Refacet', plugin_text)
+            self.assertIn('pzb_import_from_plasticity_auto_refacet', plugin_text)
             for line in plugin_text.splitlines():
-                if "ZPlugin:Plasticity Bridge:Refacet:" in line and "PZBSaveRefacetState" in line:
+                if ("ZPlugin:Plasticity Bridge:Refacet:" in line or "ZPlugin:Plasticity Bridge:Auto Refacet" in line) and "PZBSaveRefacetState" in line:
                     self.assertIn("PZBLoadRefacetState", line)
             self.assertNotIn("helper-send-to-plasticity", plugin_text)
             self.assertIn('[ISet,"Tool:Geometry:SDiv",[IGetMin,"Tool:Geometry:SDiv"]]', plugin_text)

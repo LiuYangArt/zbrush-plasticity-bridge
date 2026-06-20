@@ -40,10 +40,11 @@
 [VarDef,pzbRefacetCleanup,1]
 [VarDef,pzbRefacetUseCurveLen,0]
 [VarDef,pzbRefacetCurveLenValue,0]
+[VarDef,pzbAutoRefacet,0]
 [VarDef,reportDuration,-1]
 [VarDef,maxObjects,128]
 [VarDef,PZBList(7),""]
-[VarDef,PZBRefacetState(20),0]
+[VarDef,PZBRefacetState(21),0]
 [VarDef,PZBRefacetStateVersion(1),0]
 [VarDef,PZBRefacetCleanupRequest(1),0]
 [VarDef,GoZProjectsPath,"C:\Users\Public\Pixologic\GoZProjects\Default\"]
@@ -279,7 +280,8 @@
     [VarSet,PZBRefacetState(17),pzbRefacetCurveLenValue]
     [VarSet,PZBRefacetState(18),pzbRefacetCleanup]
     [VarSet,PZBRefacetState(19),1]
-    [VarSet,PZBRefacetStateVersion(0),2]
+    [VarSet,PZBRefacetState(20),pzbAutoRefacet]
+    [VarSet,PZBRefacetStateVersion(0),3]
     [VarSave,PZBRefacetState,pzbRefacetStateFile]
     [VarSave,PZBRefacetStateVersion,pzbRefacetStateVersionFile]
 ]
@@ -310,6 +312,7 @@
     [VarSet,pzbRefacetUseCurveLen,0]
     [VarSet,pzbRefacetCurveLenValue,0]
     [VarSet,pzbRefacetCleanup,1]
+    [VarSet,pzbAutoRefacet,0]
     [RoutineCall,PZBSaveRefacetState]
 ]
 
@@ -318,7 +321,7 @@
     [VarSet,pzbRefacetStateValid,0]
     [If,[FileExists,pzbRefacetStateVersionFile],
         [VarLoad,PZBRefacetStateVersion,pzbRefacetStateVersionFile]
-        [If,PZBRefacetStateVersion(0) == 2,
+        [If,PZBRefacetStateVersion(0) == 3,
             [VarSet,pzbRefacetStateValid,1]
         ]
     ]
@@ -350,6 +353,7 @@
             ,
                 [VarSet,pzbRefacetCleanup,1]
             ]
+            [VarSet,pzbAutoRefacet,PZBRefacetState(20)]
         ,
             [RoutineCall,PZBClearStoredRefacetState]
             [RoutineCall,PZBResetRefacetState]
@@ -373,6 +377,7 @@
 ]
 
 [RoutineDef,PZBApplyRefacetStateToUI,
+    [ISet,"ZPlugin:Plasticity Bridge:Auto Refacet",pzbAutoRefacet]
     [ISet,"ZPlugin:Plasticity Bridge:Refacet:Facet Type",pzbRefacetFacetType]
     [ISet,"ZPlugin:Plasticity Bridge:Refacet:Density",pzbRefacetDensity]
     [ISet,"ZPlugin:Plasticity Bridge:Refacet:Tolerance",pzbRefacetTolerance]
@@ -578,14 +583,29 @@ Details: result=",pzbRefacetResult," delta=",pzbRefacetDelta,"s; see bridge.log/
     [RoutineCall,PZBCollectStableIDs,zbrushStableIDs,hasPlasticitySubTools]
     [VarSet,PZBRefacetCleanupRequest(0),0]
     [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+    [RoutineCall,PZBLoadRefacetState]
     [VarSet,importStart,[ZBrushInfo,2]]
-    [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs],0]]
+    [If,pzbAutoRefacet > 0,
+        [VarSet,pzbRefacetIDs,zbrushStableIDs]
+        [VarSet,pzbRefacetSubToolID,0]
+        [VarSet,pzbRefacetArgs,""]
+        [RoutineCall,PZBBuildRefacetArgs,pzbRefacetIDs,pzbRefacetArgs]
+        [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",hasPlasticitySubTools]]
+        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity_auto_refacet",pzbRefacetArgs,0]]
+    ,
+        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs],0]]
+    ]
     [VarSet,importAfterCall,[ZBrushInfo,2]]
     [VarSet,importDelta,[Val,importAfterCall - importStart]]
     [VarSet,importDeleteMode,0]
     [RoutineCall,PZBLoadImportActionMode,importDeleteMode]
 
     [If,importResult > 0,
+        [If,pzbAutoRefacet > 0,
+            [RoutineCall,PZBLoadRefacetState]
+            [VarSet,PZBRefacetCleanupRequest(0),pzbRefacetCleanup]
+            [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+        ]
         [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|main_before_zscript_load importResult=",importResult," deleteMode=",importDeleteMode," script=",importScriptPath],0]]
         [FileNameSetNext,importScriptPath]
         [IPress,"ZScript:Load"]
@@ -620,11 +640,25 @@ Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results.
         [VarSet,PZBRefacetCleanupRequest(0),0]
         [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
         [VarSet,pzbActiveSubToolID,[SubToolGetID]]
+        [RoutineCall,PZBLoadRefacetState]
         [VarSet,importStart,[ZBrushInfo,2]]
-        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_reimport_active_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",pzbCurrentStableID,"|",pzbActiveSubToolID],0]]
+        [If,pzbAutoRefacet > 0,
+            [VarSet,pzbRefacetIDs,pzbCurrentStableID]
+            [VarSet,pzbRefacetSubToolID,pzbActiveSubToolID]
+            [VarSet,pzbRefacetArgs,""]
+            [RoutineCall,PZBBuildRefacetArgs,pzbRefacetIDs,pzbRefacetArgs]
+            [VarSet,importResult,[FileExecute,rustDllPath,"pzb_refacet_from_plasticity",pzbRefacetArgs,0]]
+        ,
+            [VarSet,importResult,[FileExecute,rustDllPath,"pzb_reimport_active_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",pzbCurrentStableID,"|",pzbActiveSubToolID],0]]
+        ]
         [VarSet,importAfterCall,[ZBrushInfo,2]]
         [VarSet,importDelta,[Val,importAfterCall - importStart]]
         [If,importResult > 0,
+            [If,pzbAutoRefacet > 0,
+                [RoutineCall,PZBLoadRefacetState]
+                [VarSet,PZBRefacetCleanupRequest(0),pzbRefacetCleanup]
+                [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
+            ]
             [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|active_reimport_before_zscript_load importResult=",importResult," script=",importScriptPath],0]]
             [FileNameSetNext,importScriptPath]
             [IPress,"ZScript:Load"]
@@ -639,6 +673,10 @@ Details: result=",importResult," delta=",importDelta,"s; see bridge.log/results.
         [Note,"Active SubTool is not a Plasticity PZB_ SubTool.",,3]
     ]
 ,,1,,,.18]
+[PD]
+[PenMove,0,12]
+
+[ISwitch,"ZPlugin:Plasticity Bridge:Auto Refacet",0,"Use current Refacet Settings for Import/Reimport",[RoutineCall,PZBLoadRefacetState] [VarSet,pzbAutoRefacet,1] [RoutineCall,PZBSaveRefacetState],[RoutineCall,PZBLoadRefacetState] [VarSet,pzbAutoRefacet,0] [RoutineCall,PZBSaveRefacetState],0,1]
 [PD]
 [PenMove,0,12]
 
@@ -767,6 +805,7 @@ Details: result=",sendResult," delta=",sendDelta,"s; see bridge.log/results."],,
 [RoutineCall,PZBLoadRefacetState]
 [RoutineCall,PZBApplyRefacetStateToUI]
 
+[IEnable,"ZPlugin:Plasticity Bridge:Auto Refacet"]
 [IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Min W"]
 [IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Max W"]
 [IEnable,"ZPlugin:Plasticity Bridge:Refacet:Use Curve Len"]

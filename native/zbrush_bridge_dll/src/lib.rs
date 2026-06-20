@@ -125,6 +125,16 @@ impl Default for RefacetOptions {
         }
     }
 }
+
+struct ImportFromPlasticityRequest {
+    bridge_dir: PathBuf,
+    server: String,
+    quality: String,
+    has_zbrush_plasticity_subtools: bool,
+    zbrush_stable_ids: Option<HashSet<u32>>,
+    options: RefacetOptions,
+    auto_refacet: bool,
+}
 #[derive(Debug, Default, Serialize)]
 struct ImportIncrementalPlan {
     added: Vec<u32>,
@@ -231,6 +241,35 @@ pub extern "C" fn pzb_import_from_plasticity(
             let _ = append_log(
                 &bridge_dir,
                 &format!("import_from_plasticity failed error={}", error_text),
+            );
+            plasticity_error_result_code(&error_text)
+        }
+        Err(_) => -2.0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pzb_import_from_plasticity_auto_refacet(
+    optional_text_input: *const c_char,
+    _optional_number_input: c_double,
+    _input_memory_block: *mut c_char,
+    _output_memory_block: *mut c_char,
+) -> c_float {
+    let start = Instant::now();
+    match std::panic::catch_unwind(|| {
+        import_from_plasticity_auto_refacet(optional_text_input, start)
+    }) {
+        Ok(Ok(count)) => count as c_float,
+        Ok(Err(error)) => {
+            let bridge_dir = parse_import_auto_refacet_input(optional_text_input).bridge_dir;
+            let error_text = error.to_string();
+            let _ = write_import_failure_result(&bridge_dir, &error_text, start);
+            let _ = append_log(
+                &bridge_dir,
+                &format!(
+                    "import_from_plasticity_auto_refacet failed error={}",
+                    error_text
+                ),
             );
             plasticity_error_result_code(&error_text)
         }
@@ -698,18 +737,57 @@ fn import_from_plasticity(
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let (bridge_dir, server, quality, has_zbrush_plasticity_subtools, zbrush_stable_ids) =
         parse_import_input(optional_text_input);
+    let options = quality_refacet_options(&quality);
+    import_from_plasticity_with_options(
+        ImportFromPlasticityRequest {
+            bridge_dir,
+            server,
+            quality,
+            has_zbrush_plasticity_subtools,
+            zbrush_stable_ids,
+            options,
+            auto_refacet: false,
+        },
+        start,
+    )
+}
+
+fn import_from_plasticity_auto_refacet(
+    optional_text_input: *const c_char,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    import_from_plasticity_with_options(parse_import_auto_refacet_input(optional_text_input), start)
+}
+
+fn import_from_plasticity_with_options(
+    request: ImportFromPlasticityRequest,
+    start: Instant,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let ImportFromPlasticityRequest {
+        bridge_dir,
+        server,
+        quality,
+        has_zbrush_plasticity_subtools,
+        zbrush_stable_ids,
+        options,
+        auto_refacet,
+    } = request;
+
     fs::create_dir_all(bridge_dir.join("results"))?;
     append_log(
         &bridge_dir,
         &format!(
-            "import_from_plasticity start server={} quality={} bridge_dir={}",
+            "import_from_plasticity start server={} quality={} auto_refacet={} bridge_dir={} max_sides={} tolerance={} angle={}",
             server,
             quality,
-            bridge_dir.display()
+            auto_refacet,
+            bridge_dir.display(),
+            options.max_sides,
+            options.surface_plane_tolerance,
+            options.surface_plane_angle
         ),
     )?;
 
-    let options = quality_refacet_options(&quality);
     let results = fetch_plasticity_meshes(&server, &options)?;
     if results.is_empty() {
         return Err("Plasticity returned no refaceted mesh items".into());
@@ -765,17 +843,41 @@ fn import_from_plasticity(
         &quality,
         has_zbrush_plasticity_subtools,
     );
-    if quality_changed {
-        append_log(
-            &bridge_dir,
-            &format!(
-                "import forcing full refresh because quality changed from {:?} to {:?}",
-                previous_metadata.last_import_quality, quality
-            ),
-        )?;
+    let force_refacet_refresh = auto_refacet && has_zbrush_plasticity_subtools;
+    if quality_changed || force_refacet_refresh {
+        if force_refacet_refresh {
+            append_log(
+                &bridge_dir,
+                "import forcing refresh because Auto Refacet uses current tessellation parameters",
+            )?;
+        } else {
+            append_log(
+                &bridge_dir,
+                &format!(
+                    "import forcing full refresh because quality changed from {:?} to {:?}",
+                    previous_metadata.last_import_quality, quality
+                ),
+            )?;
+        }
         incremental_plan = ImportIncrementalPlan {
-            added: Vec::new(),
-            changed: results.iter().map(|item| item.stable_id).collect(),
+            added: results
+                .iter()
+                .filter(|current| {
+                    !previous_import_objects
+                        .iter()
+                        .any(|previous| previous.stable_id == current.stable_id)
+                })
+                .map(|item| item.stable_id)
+                .collect(),
+            changed: results
+                .iter()
+                .filter(|current| {
+                    previous_import_objects
+                        .iter()
+                        .any(|previous| previous.stable_id == current.stable_id)
+                })
+                .map(|item| item.stable_id)
+                .collect(),
             unchanged: Vec::new(),
             deleted: previous_import_objects
                 .iter()
@@ -936,7 +1038,11 @@ fn import_from_plasticity(
     metadata.plasticity_filename = filename.clone();
     metadata.plasticity_stable_id = imported.first().map(|item| item.stable_id).unwrap_or(0);
     metadata.plasticity_version_id = imported.first().map(|item| item.version_id).unwrap_or(0);
-    metadata.last_operation = "import_from_plasticity_native".to_owned();
+    metadata.last_operation = if auto_refacet {
+        "import_from_plasticity_auto_refacet".to_owned()
+    } else {
+        "import_from_plasticity_native".to_owned()
+    };
     metadata.last_import_quality = quality.clone();
     metadata.goz_application = APP_NAME.to_owned();
     metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
@@ -946,10 +1052,13 @@ fn import_from_plasticity(
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let json = format!(
-        "{{\n  \"ok\": true,\n  \"operation\": \"import_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"incremental_plan_path\": \"{}\",\n  \"incremental_plan\": {{\n    \"added\": {},\n    \"changed\": {},\n    \"unchanged\": {},\n    \"deleted\": {},\n    \"import_count\": {}\n  }},\n  \"objects\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"ok\": true,\n  \"operation\": \"{}\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"auto_refacet\": {},\n  \"refacet_options\": {},\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"incremental_plan_path\": \"{}\",\n  \"incremental_plan\": {{\n    \"added\": {},\n    \"changed\": {},\n    \"unchanged\": {},\n    \"deleted\": {},\n    \"import_count\": {}\n  }},\n  \"objects\": [\n{}\n  ]\n}}\n",
+        if auto_refacet { "import_from_plasticity_auto_refacet" } else { "import_from_plasticity_native" },
         elapsed_ms,
         escape_json(&server),
         escape_json(&quality),
+        if auto_refacet { "true" } else { "false" },
+        refacet_options_json(&options),
         escape_json(&filename),
         escape_json(&paths.object_list_path.to_string_lossy()),
         escape_json(&bridge_dir.join("results").join("import_incremental_plan.json").to_string_lossy()),
@@ -2213,6 +2322,27 @@ fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Opt
     )
 }
 
+fn parse_import_auto_refacet_input(ptr: *const c_char) -> ImportFromPlasticityRequest {
+    let raw = read_c_string(ptr).unwrap_or_default();
+    let parts: Vec<&str> = raw.split('|').collect();
+    let (bridge_dir, server, stable_ids, options, _) = parse_refacet_input(ptr);
+    let zbrush_stable_ids = if stable_ids.is_empty() {
+        None
+    } else {
+        Some(stable_ids.into_iter().collect::<HashSet<u32>>())
+    };
+
+    ImportFromPlasticityRequest {
+        bridge_dir,
+        server,
+        quality: "auto_refacet".to_owned(),
+        has_zbrush_plasticity_subtools: parse_bool_part(&parts, 16, true),
+        zbrush_stable_ids,
+        options,
+        auto_refacet: true,
+    }
+}
+
 fn parse_reimport_active_input(ptr: *const c_char) -> (PathBuf, String, String, u32, u64) {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
@@ -2313,6 +2443,24 @@ fn parse_bool_part(parts: &[&str], index: usize, default: bool) -> bool {
         .get(index)
         .map(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "True"))
         .unwrap_or(default)
+}
+
+fn refacet_options_json(options: &RefacetOptions) -> String {
+    format!(
+        "{{\"relative_to_bbox\":{},\"curve_chord_tolerance\":{},\"curve_chord_angle\":{},\"surface_plane_tolerance\":{},\"surface_plane_angle\":{},\"match_topology\":{},\"max_sides\":{},\"plane_angle\":{},\"min_width\":{},\"max_width\":{},\"curve_chord_max\":{},\"shape\":{}}}",
+        options.relative_to_bbox,
+        options.curve_chord_tolerance,
+        options.curve_chord_angle,
+        options.surface_plane_tolerance,
+        options.surface_plane_angle,
+        options.match_topology,
+        options.max_sides,
+        options.plane_angle,
+        options.min_width,
+        options.max_width,
+        options.curve_chord_max,
+        options.shape
+    )
 }
 
 fn quality_tolerance(quality: &str) -> f32 {
