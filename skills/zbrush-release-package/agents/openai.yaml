@@ -1,0 +1,4 @@
+interface:
+  display_name: "ZBrush Release Package"
+  short_description: "Package compiled ZBrush bridge releases"
+  default_prompt: "Use $zbrush-release-package to package the compiled ZBrush plugin from ZBrush 2022."

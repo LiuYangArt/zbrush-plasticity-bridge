@@ -49,6 +49,7 @@ python -m venv .venv
 - 开发ZScript版本时每次改完东西，需要在回复中带上: 需要reload `C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt`
 - 修改 ZBrush/ZScript/ZPlugin UI 前必须使用项目 skill：`skills/zbrush-zscript-ui`，并阅读 `docs/zscript-ui-guidelines.md`。
 - 修改 ZBrush Rust DLL / `[FileExecute]` 路线前必须使用项目 skill：`skills/zbrush-rust-dll`。
+- 打 release 包必须使用项目 skill：`skills/zbrush-release-package`；release 包从 ZBrush 2022 已编译的 `.zsc` 和插件资源目录生成，不分发 `.txt` 源码。
 - ZBrush 插件 DLL 放在 `ZBRUSH_ZSTARTUP\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll` 对应的插件资源目录；不要在 ZScript 里写死 `C:/Program Files/...` 绝对路径。
 - 运行时 artifacts 放在 `%PUBLIC%\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge`：OBJ、metadata、log、results、临时 import script 等。
 - 性能敏感按钮不要用 Rust exe 替代 Python helper；只要走 `[ShellExecute]`，ZBrush 2022 仍有约 5 秒固定返回延迟。

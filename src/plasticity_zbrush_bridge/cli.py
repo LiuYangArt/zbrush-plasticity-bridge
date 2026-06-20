@@ -25,6 +25,7 @@ from .helper_commands import (
 from .metadata import BridgeMetadata, load_metadata, save_metadata
 from .obj_io import MeshData
 from .paths import ensure_bridge_dir
+from .release_package import package_zplugin_release, release_package_result_json
 from .zplugin_install import install_result_json, install_zplugin, install_zplugin_2026_python
 
 DEFAULT_IMPORT_SCALE = 1.0
@@ -77,6 +78,11 @@ def run_main(argv: list[str] | None = None) -> int:
     install_zplugin_2026_cmd.add_argument("--plugin-dir", type=Path, default=None)
     install_zplugin_2026_cmd.add_argument("--quality", choices=["low", "medium", "normal", "high", "ultra", "extreme"], default="normal")
 
+    package_release_cmd = sub.add_parser("package-release")
+    package_release_cmd.add_argument("--zplugs64-dir", type=Path, default=None)
+    package_release_cmd.add_argument("--output-root", type=Path, default=None)
+    package_release_cmd.add_argument("--package-name", default=None)
+
     sub.add_parser("open-log")
     sub.add_parser("debug-ping")
 
@@ -104,9 +110,12 @@ def run_main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     server = getattr(args, "command_server", None) or args.server
     bridge_dir = ensure_bridge_dir(args.bridge_dir) if args.bridge_dir is not None else None
-    if args.command not in {"install-zplugin", "install-zplugin-2026-python"}:
+    if args.command not in {"install-zplugin", "install-zplugin-2026-python", "package-release"}:
         bridge_dir = ensure_bridge_dir(bridge_dir)
-    configure_logging(bridge_dir or ensure_bridge_dir())
+    if args.command == "package-release":
+        logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", force=True)
+    else:
+        configure_logging(bridge_dir or ensure_bridge_dir())
     logging.info("command=%s server=%s bridge_dir=%s", args.command, server, bridge_dir)
 
     if args.command == "helper-import-from-plasticity":
@@ -147,6 +156,9 @@ def run_main(argv: list[str] | None = None) -> int:
         elif args.command == "install-zplugin-2026-python":
             result = install_zplugin_2026_python(args.plugin_dir, args.bridge_dir, server, args.quality)
             print(install_result_json(result))
+        elif args.command == "package-release":
+            result = package_zplugin_release(args.zplugs64_dir, args.output_root, args.package_name)
+            print(release_package_result_json(result))
         elif args.command == "open-log":
             open_log(bridge_dir)
         elif args.command == "debug-ping":
