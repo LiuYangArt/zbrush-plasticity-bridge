@@ -228,3 +228,17 @@ Refacet `Facet Type` 默认改为 `2 Quad`，UI 去掉 `3 Ngon` / `Convex Ngons`
 #### Regression coverage
 
 修改 ZScript UI 后必须检查仓库源码和安装目录两份 `.txt` 的命中文案；长标签只放在开关或 tooltip，slider 控件名保持短，避免挤掉滑条。
+
+### 2026-06-23 Refacet action button half-width
+
+#### Symptom
+
+`Refacet Active` / `Refacet All` intended to be half-width on one row, but user screenshot showed both buttons became taller while width stayed full.
+
+#### Root cause
+
+The previous tail args `,,1,,,.45]` put `.45` in the wrong argument slot for ZBrush 2022 `IButton`, so it affected height/parsing instead of palette-width ratio.
+
+#### Fix
+
+Use `,,.5,,,.18]` for both buttons: `.5` width, Import-matching `.18` height. Remove the `[PD]` between them, and keep `[PD]` only after the second button.

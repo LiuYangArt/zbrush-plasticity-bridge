@@ -77,12 +77,13 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertIn(r"C:\Users\Public\Documents\PlasticityZBrushBridge\refacet_state.zvr", plugin_text)
             self.assertIn("refacet_args", plugin_text)
             self.assertIn("[VarDef,pzbRefacetFacetType,2]", plugin_text)
-            self.assertIn('ZPlugin:Plasticity Bridge:Refacet:Facet Type",2,1,1,2,"1 Tri, 2 Quad"', plugin_text)
+            self.assertIn('ZPlugin:Plasticity Bridge:Refacet Options:Facet Type",2,1,1,2,"1 Tri, 2 Quad"', plugin_text)
             self.assertIn('ZPlugin:Plasticity Bridge:Quality",2,1,1,5,"1 Draft, 2 Normal, 3 High, 4 Ultra, 5 Extreme"', plugin_text)
             self.assertIn('ZPlugin:Plasticity Bridge:Reimport Active', plugin_text)
             self.assertIn('pzb_reimport_active_from_plasticity', plugin_text)
-            self.assertIn('ZPlugin:Plasticity Bridge:Refacet:Refacet Active', plugin_text)
-            self.assertIn('ZPlugin:Plasticity Bridge:Refacet:Refacet All', plugin_text)
+            self.assertIn('ZPlugin:Plasticity Bridge:Refacet Active', plugin_text)
+            self.assertIn('ZPlugin:Plasticity Bridge:Refacet All', plugin_text)
+            self.assertIn(',,.5,,,.18]\n[IButton,"ZPlugin:Plasticity Bridge:Refacet All', plugin_text)
             self.assertIn('PZBApplyRefacetStateToUI', plugin_text)
             self.assertNotIn("3 Ngon", plugin_text)
             self.assertNotIn("Convex Ngons", plugin_text)
@@ -94,7 +95,7 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertIn('ZPlugin:Plasticity Bridge:Auto Refacet', plugin_text)
             self.assertIn('pzb_import_from_plasticity_auto_refacet', plugin_text)
             for line in plugin_text.splitlines():
-                if ("ZPlugin:Plasticity Bridge:Refacet:" in line or "ZPlugin:Plasticity Bridge:Auto Refacet" in line) and "PZBSaveRefacetState" in line:
+                if ("ZPlugin:Plasticity Bridge:Refacet Options:" in line or "ZPlugin:Plasticity Bridge:Auto Refacet" in line) and "PZBSaveRefacetState" in line:
                     self.assertIn("PZBLoadRefacetState", line)
             self.assertNotIn("helper-send-to-plasticity", plugin_text)
             self.assertIn('[ISet,"Tool:Geometry:SDiv",[IGetMin,"Tool:Geometry:SDiv"]]', plugin_text)
