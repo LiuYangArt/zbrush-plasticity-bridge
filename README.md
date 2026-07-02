@@ -1,54 +1,44 @@
-# ZBrush Plasticity Bridge
+# Plasticity ZBrush Bridge
 
-ZBrush 2022 插件：在 ZBrush 内提供三个按钮：
+A simple one-shot mesh bridge between **Plasticity** and **ZBrush**.
 
-- `Import From Plasticity`：启动 Python one-shot helper；helper 从 Plasticity 拉取可见 mesh，写 `PZB_*.GoZ`，再启动 ZBrush GoZ import script。
-- `Send To Plasticity`：当前仍走 OBJ：从 ZBrush 导出当前 Tool/SubTool OBJ，再通过 Plasticity WebSocket 上传。
-- `Open Log`：打开桥接日志。
+Use it to quickly move meshes between both apps without setting up live sync.
 
-## ZBrush 2022 安装
+## Features
 
-```powershell
-.\.venv\Scripts\python -m pip install -e .
-.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin
-.\.venv\Scripts\python -m plasticity_zbrush_bridge install-goz-app
-```
+- **Import From Plasticity** — bring visible Plasticity meshes into ZBrush.
+- **Send To Plasticity** — send the current ZBrush mesh back to Plasticity.
+- **Open Log** — quickly check bridge logs if something goes wrong.
+- Built for manual, reliable mesh transfer between Plasticity and ZBrush.
 
-安装后插件源码位于：
+## Compatibility
 
-```text
-C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64\PlasticityZBrushBridge.txt
-```
+- **ZBrush 2022**
+- **ZBrush 2026**
+- Windows only
 
-插件 DLL 位于：
+## Installation
 
-```text
-ZStartup\ZPlugs64\PlasticityZBrushBridge\PlasticityZBrushBridge.dll
-```
-
-桥接运行时目录位于：
+1. Download the ZIP file.
+2. Close ZBrush.
+3. Extract the ZIP.
+4. Copy the extracted contents into your ZBrush plugin folder:
 
 ```text
-%PUBLIC%\Documents\ZBrushData2022\ZPluginData\PlasticityZBrushBridge
+ZBrush\ZStartup\ZPlugs64
 ```
 
-GoZ import script 会复制到桥接目录；若已有实机编译的 `zbrush/PlasticityZBrushBridge_Import.zsc`，安装会优先复制 `.zsc`，否则复制 `.txt` 源码用于实机编译/验证。
-
-## ZBrush 2026 Python 旁路版
-
-不覆盖 2022 ZScript 插件。ZBrush 2026 Python 插件按官方方式通过 `PYTHONPATH` 中的 `init.py` 自动加载：
-
-```powershell
-.\.venv\Scripts\python -m plasticity_zbrush_bridge install-zplugin-2026-python
-```
-
-安装内容默认位于：
+For example:
 
 ```text
-%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\init.py
-%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\plasticity_zbrush_bridge_2026.py
-%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\plasticity_zbrush_bridge_2026_config.json
-%APPDATA%\Maxon\Maxon ZBrush 2026_*\ZStartup\PythonPlugins\PlasticityZBrushBridge2026\PlasticityZBrushBridge\PlasticityZBrushBridge.dll
+C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64
 ```
 
-安装器会把该目录追加到用户环境变量 `PYTHONPATH`，并从 `ZBRUSH_PLUGIN_PATH` 移除旧入口；重启 ZBrush 后显示 `Plasticity Bridge 2026` 面板。
+5. Restart ZBrush.
+6. Open the **ZPlugin** menu and find **Plasticity ZBrush Bridge**.
+
+## Notes
+
+Plasticity must be running before using the import/export buttons. In Plasticity, go to **Preferences → Server**, enable the **WebSocket Server**, and keep the default port set to **8980**.
+
+This is a one-shot bridge, not a live-link system.
