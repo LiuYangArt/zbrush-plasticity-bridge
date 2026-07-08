@@ -1,5 +1,10 @@
 # Plasticity ZBrush Bridge
 
+https://www.artstation.com/marketplace/p/XoBgl/plasticity-zbrush-bridge-plugin
+https://liuyangart.gumroad.com/l/plasticity-zbrush-bridge
+
+---
+
 A simple one-shot mesh bridge between **Plasticity** and **ZBrush**.
 
 Use it to quickly move meshes between both apps without setting up live sync.
