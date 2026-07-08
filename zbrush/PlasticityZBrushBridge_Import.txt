@@ -270,23 +270,30 @@
     [RoutineDef,PZBDeleteSubToolByID,
         [VarSet,pzbDeleteSubToolResult,0]
         [If,[IGet,"Transform:Edit"] == 1,
-            [VarSet,pzbDeleteSubToolIndex,[SubToolLocate,pzbDeleteSubToolID]]
-            [If,pzbDeleteSubToolIndex > -1,
+            [Loop,maxObjects,
+                [VarSet,pzbDeleteSubToolIndex,[SubToolLocate,pzbDeleteSubToolID]]
+                [If,pzbDeleteSubToolIndex == -1,
+                    [LoopExit]
+                ]
                 [SubToolSelect,pzbDeleteSubToolIndex]
-                [VarSet,pzbDeleteSubToolName,""]
-                [RoutineCall,PZBGetCurrentSubToolName,pzbDeleteSubToolName]
                 [VarSet,pzbDeleteSubToolBeforeCount,[SubToolGetCount]]
-                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id match id=",pzbDeleteSubToolID," index=",pzbDeleteSubToolIndex," name=",pzbDeleteSubToolName," before_count=",pzbDeleteSubToolBeforeCount],0]]
+                [VarSet,pzbDeleteSubToolLocatedID,[SubToolGetID]]
+                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id match id=",pzbDeleteSubToolID," index=",pzbDeleteSubToolIndex," selected_id=",pzbDeleteSubToolLocatedID," before_count=",pzbDeleteSubToolBeforeCount],0]]
                 [IKeyPress,'3',[IPress,"Tool:SubTool:Delete"]]
                 [Delay,0.15]
                 [VarSet,pzbDeleteSubToolAfterCount,[SubToolGetCount]]
                 [If,pzbDeleteSubToolAfterCount < pzbDeleteSubToolBeforeCount,
-                    [VarSet,pzbDeleteSubToolResult,1]
+                    [VarSet,pzbDeleteSubToolResult,[Val,pzbDeleteSubToolResult + 1]]
+                    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id_deleted id=",pzbDeleteSubToolID," index=",pzbDeleteSubToolIndex," deleted_count=",pzbDeleteSubToolResult," after_count=",pzbDeleteSubToolAfterCount],0]]
                 ,
-                    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id_failed_no_count_change id=",pzbDeleteSubToolID," index=",pzbDeleteSubToolIndex," name=",pzbDeleteSubToolName," after_count=",pzbDeleteSubToolAfterCount],0]]
+                    [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id_failed_no_count_change id=",pzbDeleteSubToolID," index=",pzbDeleteSubToolIndex," after_count=",pzbDeleteSubToolAfterCount],0]]
+                    [LoopExit]
                 ]
-            ,
+            ]
+            [If,pzbDeleteSubToolResult == 0,
                 [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id_missing id=",pzbDeleteSubToolID],0]]
+            ,
+                [VarSet,pzbTraceResult,[FileExecute,rustDllPath,"pzb_trace",[StrMerge,bridgeDir,"|delete_subtool_id_done id=",pzbDeleteSubToolID," deleted=",pzbDeleteSubToolResult],0]]
             ]
         ]
     ,pzbDeleteSubToolID,pzbDeleteSubToolResult]

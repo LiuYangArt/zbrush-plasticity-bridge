@@ -125,6 +125,25 @@ impl Default for RefacetOptions {
         }
     }
 }
+impl RefacetOptions {
+    fn signature(&self) -> String {
+        format!(
+            "relative_to_bbox={},curve_chord_tolerance={:.6},curve_chord_angle={:.6},surface_plane_tolerance={:.6},surface_plane_angle={:.6},match_topology={},max_sides={},plane_angle={:.6},min_width={:.6},max_width={:.6},curve_chord_max={:.6},shape={}",
+            self.relative_to_bbox,
+            self.curve_chord_tolerance,
+            self.curve_chord_angle,
+            self.surface_plane_tolerance,
+            self.surface_plane_angle,
+            self.match_topology,
+            self.max_sides,
+            self.plane_angle,
+            self.min_width,
+            self.max_width,
+            self.curve_chord_max,
+            self.shape
+        )
+    }
+}
 
 struct ImportFromPlasticityRequest {
     bridge_dir: PathBuf,
@@ -171,6 +190,8 @@ struct BridgeMetadata {
     last_goz_object: String,
     #[serde(default)]
     last_import_quality: String,
+    #[serde(default)]
+    last_refacet_signature: String,
     #[serde(default)]
     import_objects: Vec<ImportedObjectMetadata>,
 }
@@ -788,6 +809,7 @@ fn import_from_plasticity_with_options(
         ),
     )?;
 
+    let current_refacet_signature = options.signature();
     let results = fetch_plasticity_meshes(&server, &options)?;
     if results.is_empty() {
         return Err("Plasticity returned no refaceted mesh items".into());
@@ -837,25 +859,32 @@ fn import_from_plasticity_with_options(
         )?;
     }
     let mut incremental_plan = build_import_incremental_plan(previous_import_objects, &results);
-    let quality_changed = should_force_import_for_quality(
-        &previous_metadata,
-        previous_import_objects,
-        &quality,
+    let previous_refacet_signature = previous_metadata.last_refacet_signature.trim();
+    // Old metadata can have imported objects but no signature; refresh once to establish a baseline.
+    let missing_refacet_signature_baseline = has_zbrush_plasticity_subtools
+        && !previous_import_objects.is_empty()
+        && previous_refacet_signature.is_empty();
+    let signature_changed = should_force_full_refresh(
         has_zbrush_plasticity_subtools,
+        previous_import_objects.is_empty(),
+        previous_refacet_signature,
+        &current_refacet_signature,
     );
-    let force_refacet_refresh = auto_refacet && has_zbrush_plasticity_subtools;
-    if quality_changed || force_refacet_refresh {
-        if force_refacet_refresh {
+    if signature_changed || missing_refacet_signature_baseline {
+        if missing_refacet_signature_baseline {
             append_log(
                 &bridge_dir,
-                "import forcing refresh because Auto Refacet uses current tessellation parameters",
+                &format!(
+                    "import forcing full refresh because refacet signature baseline is missing prev={:?} cur={:?}",
+                    previous_refacet_signature, current_refacet_signature
+                ),
             )?;
         } else {
             append_log(
                 &bridge_dir,
                 &format!(
-                    "import forcing full refresh because quality changed from {:?} to {:?}",
-                    previous_metadata.last_import_quality, quality
+                    "import forcing full refresh because refacet signature changed prev={:?} cur={:?}",
+                    previous_refacet_signature, current_refacet_signature
                 ),
             )?;
         }
@@ -889,6 +918,14 @@ fn import_from_plasticity_with_options(
                 .map(|item| item.stable_id)
                 .collect(),
         };
+    } else {
+        append_log(
+            &bridge_dir,
+            &format!(
+                "import refacet signature unchanged, using incremental plan prev={:?} cur={:?}",
+                previous_refacet_signature, current_refacet_signature
+            ),
+        )?;
     }
     let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_import_objects
         .iter()
@@ -929,14 +966,15 @@ fn import_from_plasticity_with_options(
             .collect()
     };
     write_import_incremental_plan(&bridge_dir, &incremental_plan)?;
-    let action_mode = if force_replace_all_existing_plasticity {
-        "delete_old_plasticity"
-    } else if delete_stable_ids.is_empty() {
-        "none"
+    if force_replace_all_existing_plasticity {
+        write_force_replace_import_subtool_actions(&bridge_dir, &previous_metadata.import_objects)?;
     } else {
-        "delete_stable_ids"
-    };
-    write_import_subtool_actions(&bridge_dir, action_mode, &delete_stable_ids)?;
+        write_incremental_import_subtool_actions(
+            &bridge_dir,
+            &delete_stable_ids,
+            previous_import_objects,
+        )?;
+    }
     append_log(
         &bridge_dir,
         &format!(
@@ -1044,6 +1082,7 @@ fn import_from_plasticity_with_options(
         "import_from_plasticity_native".to_owned()
     };
     metadata.last_import_quality = quality.clone();
+    metadata.last_refacet_signature = current_refacet_signature.clone();
     metadata.goz_application = APP_NAME.to_owned();
     metadata.goz_project_path = path_to_goz_text(&paths.project_dir, true);
     metadata.last_goz_object = last_goz.clone();
@@ -1990,15 +2029,15 @@ fn is_different_plasticity_file(previous_filename: &str, current_filename: &str)
     let current = current_filename.trim();
     !previous.is_empty() && !current.is_empty() && previous != current
 }
-fn should_force_import_for_quality(
-    metadata: &BridgeMetadata,
-    previous: &[ImportedObjectMetadata],
-    quality: &str,
+fn should_force_full_refresh(
     has_zbrush_plasticity_subtools: bool,
+    previous_is_empty: bool,
+    previous_signature: &str,
+    current_signature: &str,
 ) -> bool {
     has_zbrush_plasticity_subtools
-        && !previous.is_empty()
-        && metadata.last_import_quality.trim() != quality.trim()
+        && !previous_is_empty
+        && previous_signature.trim() != current_signature.trim()
 }
 
 fn build_import_incremental_plan(
@@ -2038,6 +2077,105 @@ fn write_import_incremental_plan(
         .join("import_incremental_plan.json");
     atomic_write_text(&plan_path, &(serde_json::to_string_pretty(plan)? + "\n"))?;
     Ok(())
+}
+fn resolve_incremental_delete_subtool_ids(
+    delete_stable_ids: &[u32],
+    previous_import_objects: &[ImportedObjectMetadata],
+) -> Option<Vec<u64>> {
+    let previous_by_id: HashMap<u32, &ImportedObjectMetadata> = previous_import_objects
+        .iter()
+        .map(|item| (item.stable_id, item))
+        .collect();
+    let mut subtool_ids = Vec::with_capacity(delete_stable_ids.len());
+
+    for stable_id in delete_stable_ids {
+        let zbrush_subtool_id = previous_by_id.get(stable_id)?.zbrush_subtool_id;
+        if zbrush_subtool_id == 0 {
+            return None;
+        }
+        subtool_ids.push(zbrush_subtool_id);
+    }
+
+    Some(subtool_ids)
+}
+
+fn write_incremental_import_subtool_actions(
+    bridge_dir: &Path,
+    delete_stable_ids: &[u32],
+    previous_import_objects: &[ImportedObjectMetadata],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if delete_stable_ids.is_empty() {
+        append_log(
+            bridge_dir,
+            "import incremental delete actions mode=none stable_ids=[]",
+        )?;
+        return write_import_subtool_actions(bridge_dir, "none", &[] as &[u32]);
+    }
+
+    if let Some(subtool_ids) =
+        resolve_incremental_delete_subtool_ids(delete_stable_ids, previous_import_objects)
+    {
+        append_log(
+            bridge_dir,
+            &format!(
+                "import incremental delete actions mode=delete_subtool_ids stable_ids={:?} subtool_ids={:?}",
+                delete_stable_ids, subtool_ids
+            ),
+        )?;
+        write_import_subtool_actions(bridge_dir, "delete_subtool_ids", &subtool_ids)
+    } else {
+        append_log(
+            bridge_dir,
+            &format!(
+                "import incremental delete actions mode=delete_stable_ids fallback stable_ids={:?}",
+                delete_stable_ids
+            ),
+        )?;
+        write_import_subtool_actions(bridge_dir, "delete_stable_ids", delete_stable_ids)
+    }
+}
+fn resolve_force_replace_delete_subtool_ids(
+    previous_import_objects: &[ImportedObjectMetadata],
+) -> Option<Vec<u64>> {
+    if previous_import_objects.is_empty() {
+        return None;
+    }
+
+    let mut subtool_ids = Vec::with_capacity(previous_import_objects.len());
+    for previous in previous_import_objects {
+        if previous.zbrush_subtool_id == 0 {
+            return None;
+        }
+        subtool_ids.push(previous.zbrush_subtool_id);
+    }
+
+    Some(subtool_ids)
+}
+
+fn write_force_replace_import_subtool_actions(
+    bridge_dir: &Path,
+    previous_import_objects: &[ImportedObjectMetadata],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(subtool_ids) = resolve_force_replace_delete_subtool_ids(previous_import_objects) {
+        append_log(
+            bridge_dir,
+            &format!(
+                "import force-replace delete actions mode=delete_subtool_ids previous_count={} subtool_ids={:?}",
+                previous_import_objects.len(),
+                subtool_ids
+            ),
+        )?;
+        write_import_subtool_actions(bridge_dir, "delete_subtool_ids", &subtool_ids)
+    } else {
+        append_log(
+            bridge_dir,
+            &format!(
+                "import force-replace delete actions mode=delete_old_plasticity fallback previous_count={}",
+                previous_import_objects.len()
+            ),
+        )?;
+        write_import_subtool_actions(bridge_dir, "delete_old_plasticity", &[] as &[u64])
+    }
 }
 
 fn write_import_object_list(
@@ -2803,9 +2941,10 @@ mod tests {
         is_websocket_size_limit_error, last_failure_message_text, owned_goz_file_stem,
         parse_refacet_input, plasticity_websocket_config, refacet_failure_user_message,
         sanitize_zbrush_subtool_name, should_delete_refacet_active_subtool,
-        should_force_import_for_quality, write_import_object_list, write_import_subtool_actions,
-        BridgeMetadata, ImportMeshResult, ImportedObjectMetadata, MeshData,
-        PLASTICITY_WS_MAX_FRAME_SIZE, PLASTICITY_WS_MAX_MESSAGE_SIZE,
+        should_force_full_refresh, write_force_replace_import_subtool_actions,
+        write_import_object_list, write_import_subtool_actions,
+        write_incremental_import_subtool_actions, ImportMeshResult, ImportedObjectMetadata,
+        MeshData, RefacetOptions, PLASTICITY_WS_MAX_FRAME_SIZE, PLASTICITY_WS_MAX_MESSAGE_SIZE,
     };
 
     #[test]
@@ -3015,6 +3154,147 @@ mod tests {
     }
 
     #[test]
+    fn incremental_import_actions_use_subtool_ids_when_mapped() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-actions-id-hit-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+        let previous = vec![
+            imported_metadata_with_subtool_id(26, 1, 5_668_244_210),
+            imported_metadata_with_subtool_id(48, 1, 5_668_244_211),
+        ];
+
+        write_incremental_import_subtool_actions(&bridge_dir, &[26, 48], &previous).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_subtool_ids\n5668244210\n5668244211\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("mode=delete_subtool_ids"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn incremental_import_actions_fall_back_to_stable_ids_when_mapping_missing() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-actions-id-miss-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+        let previous = vec![imported_metadata_with_subtool_id(26, 1, 5_668_244_210)];
+
+        write_incremental_import_subtool_actions(&bridge_dir, &[26, 48], &previous).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_stable_ids\n26\n48\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("mode=delete_stable_ids fallback"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn incremental_import_actions_fall_back_to_stable_ids_when_mapping_is_zero() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-actions-id-zero-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+        let previous = vec![
+            imported_metadata_with_subtool_id(26, 1, 5_668_244_210),
+            imported_metadata_with_subtool_id(48, 1, 0),
+        ];
+
+        write_incremental_import_subtool_actions(&bridge_dir, &[26, 48], &previous).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_stable_ids\n26\n48\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("mode=delete_stable_ids fallback"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+    #[test]
+    fn force_replace_import_actions_use_all_previous_subtool_ids_when_mapped() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-force-actions-id-hit-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+        let previous = vec![
+            imported_metadata_with_subtool_id(26, 1, 5_668_244_210),
+            imported_metadata_with_subtool_id(48, 1, 5_668_244_211),
+        ];
+
+        write_force_replace_import_subtool_actions(&bridge_dir, &previous).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_subtool_ids\n5668244210\n5668244211\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("force-replace delete actions mode=delete_subtool_ids"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn force_replace_import_actions_fall_back_when_mapping_is_zero() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-force-actions-id-zero-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+        let previous = vec![
+            imported_metadata_with_subtool_id(26, 1, 5_668_244_210),
+            imported_metadata_with_subtool_id(48, 1, 0),
+        ];
+
+        write_force_replace_import_subtool_actions(&bridge_dir, &previous).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_old_plasticity\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("mode=delete_old_plasticity fallback"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn force_replace_import_actions_fall_back_when_previous_is_empty() {
+        let bridge_dir =
+            std::env::temp_dir().join(format!("pzb-force-actions-empty-{}", super::unix_ms()));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+        std::fs::create_dir_all(bridge_dir.join("results")).unwrap();
+
+        write_force_replace_import_subtool_actions(&bridge_dir, &[]).unwrap();
+
+        let action_text = std::fs::read_to_string(
+            bridge_dir
+                .join("results")
+                .join("import_subtool_actions.txt"),
+        )
+        .unwrap();
+        assert_eq!(action_text, "delete_old_plasticity\n");
+        let log_text = std::fs::read_to_string(bridge_dir.join("bridge.log")).unwrap();
+        assert!(log_text.contains("mode=delete_old_plasticity fallback previous_count=0"));
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+    #[test]
     fn import_actions_can_explicitly_skip_delete_when_no_ids_exist() {
         let bridge_dir =
             std::env::temp_dir().join(format!("pzb-actions-none-{}", std::process::id()));
@@ -3059,27 +3339,77 @@ mod tests {
     }
 
     #[test]
-    fn quality_change_forces_import_when_previous_objects_exist() {
-        let metadata = BridgeMetadata {
-            last_import_quality: "normal".to_owned(),
-            ..BridgeMetadata::default()
-        };
-        let previous = vec![imported_metadata(26, 1)];
-        assert!(should_force_import_for_quality(
-            &metadata, &previous, "high", true
-        ));
-        assert!(!should_force_import_for_quality(
-            &metadata, &previous, "normal", true
-        ));
-        assert!(!should_force_import_for_quality(
-            &metadata,
-            &[],
-            "high",
-            true
-        ));
-        assert!(!should_force_import_for_quality(
-            &metadata, &previous, "high", false
-        ));
+    fn refacet_signature_stable_and_sensitive() {
+        let base = RefacetOptions::default();
+        assert_eq!(base.signature(), RefacetOptions::default().signature());
+
+        let mut changed = base.clone();
+        changed.relative_to_bbox = !changed.relative_to_bbox;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.curve_chord_tolerance += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.curve_chord_angle += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.surface_plane_tolerance += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.surface_plane_angle += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.match_topology = !changed.match_topology;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.max_sides += 1;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.plane_angle += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.min_width += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.max_width += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.curve_chord_max += 0.000_001;
+        assert_ne!(base.signature(), changed.signature());
+
+        let mut changed = base.clone();
+        changed.shape += 1;
+        assert_ne!(base.signature(), changed.signature());
+    }
+
+    #[test]
+    fn should_force_full_refresh_returns_false_for_matching_signatures() {
+        assert!(!should_force_full_refresh(true, false, "sig", "sig"));
+    }
+
+    #[test]
+    fn should_force_full_refresh_returns_true_for_changed_signatures() {
+        assert!(should_force_full_refresh(true, false, "sig-a", "sig-b"));
+    }
+
+    #[test]
+    fn should_force_full_refresh_returns_false_when_previous_is_empty() {
+        assert!(!should_force_full_refresh(true, true, "sig-a", "sig-b"));
+    }
+
+    #[test]
+    fn should_force_full_refresh_returns_false_without_zbrush_subtools() {
+        assert!(!should_force_full_refresh(false, false, "sig-a", "sig-b"));
     }
 
     fn imported_metadata(stable_id: u32, version_id: u32) -> ImportedObjectMetadata {
@@ -3091,6 +3421,16 @@ mod tests {
             goz_path: String::new(),
             import_order: 0,
             zbrush_subtool_id: 0,
+        }
+    }
+    fn imported_metadata_with_subtool_id(
+        stable_id: u32,
+        version_id: u32,
+        zbrush_subtool_id: u64,
+    ) -> ImportedObjectMetadata {
+        ImportedObjectMetadata {
+            zbrush_subtool_id,
+            ..imported_metadata(stable_id, version_id)
         }
     }
 

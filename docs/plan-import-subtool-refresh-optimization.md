@@ -261,3 +261,70 @@ cargo test
 - 若快路径出现漏删/删错，**第一手段是确认回退分支是否被正确触发**（查日志 mode），而非直接改判定。
 - `.zsc` 编译后若行为异常，可临时让主脚本加载 `.txt` 版本对比（[PlasticityZBrushBridge.txt:68-72](../zbrush/PlasticityZBrushBridge.txt#L68-L72) 已有 `.txt` 回退逻辑）。
 - 保留所有旧 mode 的 ZScript 实现作为回退，不要删除 `PZBDeleteSubToolsByStableIDSet` / `PZBDeleteExistingPlasticitySubTools`。
+
+---
+
+## 附录：优化 4（P0 修复）—— 统一「细分签名」，只在设置真变时才全刷
+
+### 问题（实测日志确认，两个独立强制全刷开关）
+「Plasticity 只改一个物体，ZB 却全删全导」由两个**共享同一设计**的开关造成，二者都跳过了本来正确的按 version_id 增量比对（日志证实未编辑物体的 version_id 跨次稳定，增量比对本身准确）：
+
+1. **Auto Refacet 开**：`force_refacet_refresh = auto_refacet && has_zbrush_plasticity_subtools`（native/zbrush_bridge_dll/src/lib.rs 约 846 行）无条件把全部标 changed。日志 `import forcing refresh because Auto Refacet uses current tessellation parameters`。
+2. **Auto 关但从 Auto 切来**：`should_force_import_for_quality`（约 1994 行）只要 `quality` 字符串与上次不同就全刷。Auto 运行时把 `last_import_quality` 存成字面量 `"auto_refacet"`，故切回手动档（如 `"high"`）后**首次导入** `"auto_refacet" != "high"` → 全刷。
+
+根因相同：「细分设置变了就重导所有物体」——但当前用**代理量**（auto 布尔、quality 字符串）判断「设置是否变」，把「Auto 开着」「Auto↔手动切换」误判成设置变化。
+
+### 目标语义（用户已确认）
+**细分设置（实际 RefacetOptions）未变且 Plasticity 文件未变 → 只更新 version_id 变化的物体（增量）；细分设置任一字段变化 → 全量重刷。** 对 Auto 开/关一视同仁。
+
+### 实施（只改 native/zbrush_bridge_dll/src/lib.rs）
+
+1. **给 RefacetOptions 加签名方法**：`impl RefacetOptions { fn signature(&self) -> String { ... } }`，把所有字段（relative_to_bbox, curve_chord_tolerance, curve_chord_angle, surface_plane_tolerance, surface_plane_angle, match_topology, max_sides, plane_angle, min_width, max_width, curve_chord_max, shape）按固定顺序拼成稳定字符串（f32 用固定精度如 `{:.6}`，bool/u32 直接输出，逗号分隔）。同参数同字符串、任一字段不同则不同。
+
+2. **BridgeMetadata 加字段**：`#[serde(default)] last_refacet_signature: String`（放 last_import_quality 附近）。旧 metadata 无此字段 → 空串。
+
+3. **用签名统一替代两个强制全刷判定**。抽一个纯函数便于测试：
+   ```
+   fn should_force_full_refresh(
+       has_zbrush_plasticity_subtools: bool,
+       previous_is_empty: bool,
+       previous_signature: &str,
+       current_signature: &str,
+   ) -> bool {
+       has_zbrush_plasticity_subtools
+           && !previous_is_empty
+           && previous_signature.trim() != current_signature.trim()
+   }
+   ```
+   - 在 `import_from_plasticity_with_options` 里：
+     ```
+     let current_refacet_signature = options.signature();
+     let signature_changed = should_force_full_refresh(
+         has_zbrush_plasticity_subtools,
+         previous_import_objects.is_empty(),
+         &previous_metadata.last_refacet_signature,
+         &current_refacet_signature,
+     );
+     ```
+   - **移除 `force_refacet_refresh`（auto 布尔驱动）**，改由 `signature_changed` 决定是否把 incremental_plan 覆盖为「全部 added/changed」。
+   - **移除 / 停用 `should_force_import_for_quality` 的 quality 字符串比较**：其职责由签名接管（quality 档位不同 → options 不同 → 签名不同 → 自然全刷）。若该函数别处仍被引用，改为委托签名逻辑或直接删调用；不要保留「quality 字符串比较」这条会把 auto↔手动误判的旧路径。
+   - **首次/空签名**（`previous_signature` 为空，如升级后首次）：按上面纯函数会得到 false（因为要求 prev 非空且不等）——但为安全，若 `previous_import_objects` 非空却签名为空（老 metadata 有物体但无签名字段），应视为「设置未知」→ 全刷一次以建立基准。可在纯函数外补一条：`previous_signature.trim().is_empty() && !previous_import_objects.is_empty()` → 也触发全刷。请在实现里明确处理这一分支并注释。
+   - append_log：全刷记 `forcing full refresh because refacet signature changed prev=<..> cur=<..>`；增量记 `refacet signature unchanged, using incremental plan`。
+
+4. **写回签名**：保存 metadata 处（约 1047 行 `metadata.last_import_quality = quality.clone();` 附近）加 `metadata.last_refacet_signature = current_refacet_signature.clone();`（auto 开关都写，保证下次有基准）。注意 options 可能已被 move——提前把 `current_refacet_signature` 算成局部变量复用。
+
+### 禁止事项
+- 不改 force-replace（文件切换 `plasticity_file_changed`）分支、不改优化 1/2 的删除逻辑、不改 ZScript / Python。
+- 不改 version_id 增量比对本身（`build_import_incremental_plan`）。
+- 不要保留任何「用 auto 布尔或 quality 字符串直接判定全刷」的旧路径。
+
+### 单元测试（新增，native/zbrush_bridge_dll cargo test）
+- `refacet_signature_stable_and_sensitive`：同参数两次 signature 相等；逐一改每个字段则不等。
+- `should_force_full_refresh_*`：签名相同 → false；签名不同 → true；previous 为空 → false；无子物体 → false。
+- 若能低成本构造：签名相等时 incremental_plan 只含 version_id 变化项（changed=1），签名不同时全部 changed。构造成本高则至少覆盖上面纯函数与 signature 方法。
+
+### 验收
+- `cargo test` 全绿。
+- 实测（Auto 开）：只改一个物体 → bridge.log 出现 `refacet signature unchanged, using incremental plan` 且 `incremental plan ... changed=1`，ZB 只替换该物体。
+- 实测（Auto 关）：从 Auto 切到手动档后只改一个物体导入 → 同样只 `changed=1`，不再因 quality 字符串变化而全刷。**需捕获一条 `auto_refacet=false` 的日志确认。**
+- 实测：真正改动 Refacet 参数 / 切换 quality 档 → `signature changed` 且全部重刷。
