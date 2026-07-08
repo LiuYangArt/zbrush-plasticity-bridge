@@ -328,3 +328,82 @@ cargo test
 - 实测（Auto 开）：只改一个物体 → bridge.log 出现 `refacet signature unchanged, using incremental plan` 且 `incremental plan ... changed=1`，ZB 只替换该物体。
 - 实测（Auto 关）：从 Auto 切到手动档后只改一个物体导入 → 同样只 `changed=1`，不再因 quality 字符串变化而全刷。**需捕获一条 `auto_refacet=false` 的日志确认。**
 - 实测：真正改动 Refacet 参数 / 切换 quality 档 → `signature changed` 且全部重刷。
+
+---
+
+## 附录：优化 5（P1）—— 消除收集阶段的全量 SubToolSelect 闪屏
+
+### 问题
+增量删除已按 SubTool ID 一步定位，但每次 Import From Plasticity 前，主脚本 `PZBCollectStableIDs`（zbrush/PlasticityZBrushBridge.txt 约 245-276）仍**逐个 `SubToolSelect`** 遍历全部 SubTool——因为它靠读每个 SubTool 的名字（`PZB_<id>_...`）解析 stable_id，而 ZBrush 2022 读名字必须先把该 SubTool 设为 active。用户可见「每次先把所有 SubTool 切换一遍」。
+
+### 目标
+收集阶段不再逐个选中。改用 `[SubToolGetID,index]` 按索引直接取每个 SubTool 的 ZBrush ID（**不改变 active SubTool**），把「场景 SubTool ID 列表」传给 DLL；DLL 用 metadata 的 `zbrush_subtool_id → stable_id` 映射翻译回 stable_id，并自行判定 `has_zbrush_plasticity_subtools`。
+
+### 载荷假设（必须在实测中确认）
+`[SubToolGetID,index]` 取 ID 时不选中该 SubTool、不触发重绘。若实测仍闪，说明该 getter 会隐式选中——届时回退保留旧收集逻辑即可（见「回退」）。
+
+### 实施
+
+#### A. ZScript（zbrush/PlasticityZBrushBridge.txt）
+1. **新增无选中枚举例程** `PZBCollectSceneSubToolIDs`（可替换 `PZBCollectStableIDs` 或与其并存）：
+   ```
+   [RoutineDef,PZBCollectSceneSubToolIDs,
+       [VarSet,pzbSceneSubToolIDs,""]
+       [If,[IGet,"Transform:Edit"] == 1,
+           [VarSet,pzbSceneCount,[SubToolGetCount]]
+           [Loop,pzbSceneCount,
+               [VarSet,pzbSceneID,[SubToolGetID,pzbSceneIndex]]   // 按索引取 ID，不 SubToolSelect
+               [If,pzbSceneID > 0,
+                   [If,[StrLength,pzbSceneSubToolIDs] > 0,
+                       [VarSet,pzbSceneSubToolIDs,[StrMerge,pzbSceneSubToolIDs,",",pzbSceneID]]
+                   ,
+                       [VarSet,pzbSceneSubToolIDs,pzbSceneID]
+                   ]
+               ]
+           ,pzbSceneIndex]
+       ]
+   ,pzbSceneSubToolIDs]
+   ```
+   注意：不做任何 `SubToolSelect`，因此无需保存/恢复 active。
+
+2. **Import From Plasticity 按钮**（约 602-628）：
+   - 调用新例程得到 `pzbSceneSubToolIDs`。
+   - 仍保留原有 `hasPlasticitySubTools` / `zbrushStableIDs` 的传参**位置**（向后兼容），但其值不再需要靠 flicker 扫描获得——可传占位：`zbrushStableIDs` 传空串、`hasPlasticitySubTools` 传 `1`（哨兵）。**移除对 `PZBCollectStableIDs` 的调用**（这是闪屏源）。
+   - 在 DLL 调用参数末尾**追加一个新字段** `pzbSceneSubToolIDs`：
+     - 非 auto：`[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs,"|",pzbSceneSubToolIDs]`
+     - auto：在现有 `pzbRefacetArgs,"|",hasPlasticitySubTools` 之后再 `,"|",pzbSceneSubToolIDs`（即 refacet args 末尾新增一段）。
+   - **不要改** `PZBBuildRefacetArgs` 内部（它被 Reimport Active 单体 refacet 共用）；场景 ID 列表只在 import-auto 的调用点追加。
+
+#### B. DLL（native/zbrush_bridge_dll/src/lib.rs）
+3. **解析新的可选末尾字段「场景 SubTool ID 列表」**：
+   - `parse_import_input`：读取 `parts.get(5)`（非 auto import 的新字段）为逗号分隔的 u64 列表 `scene_subtool_ids: Option<Vec<u64>>`。
+   - `parse_import_auto_refacet_input` / `parse_refacet_input`：读取 auto 路径新追加的末尾字段（在现有 hasPlasticity 字段之后，index 17）为同样的 `scene_subtool_ids`。
+   - 字段缺失（旧 .zsc）→ `None`。
+
+4. **当 scene_subtool_ids 存在时，用它覆盖 has_zbrush 与 zbrush_stable_ids**：
+   - 构造 metadata 的 `zbrush_subtool_id → stable_id` 反查表（来自 `previous_metadata.import_objects`）。
+   - `matched_stable_ids` = 对每个 scene subtool id 查表得到的 stable_id 集合。
+   - `has_zbrush_plasticity_subtools = !matched_stable_ids.is_empty()`。
+   - `zbrush_stable_ids = Some(matched_stable_ids)`。
+   - 若 `scene_subtool_ids` 为 `None`（旧 .zsc / 回退）→ 保持现有字段 3/4 的旧行为不变。
+   - append_log 记录：`scene subtool ids count=N matched_stable_ids={..} has_zbrush=..`，便于排查。
+
+5. 把上面逻辑放在 `import_from_plasticity_with_options` 计算 `previous_import_objects` 之前（因为 has_zbrush / zbrush_stable_ids 会影响后续过滤与增量计划）。保持 `ImportFromPlasticityRequest` 结构可承载 scene_subtool_ids（或在进入 with_options 前就换算好 has_zbrush / zbrush_stable_ids 再塞入 request 现有字段——二选一，优先后者以少改结构）。
+
+### 禁止事项
+- 不改增量删除（优化 1/2）、签名逻辑（优化 4）、`build_import_incremental_plan`、force-replace 分支、Reimport Active / 单体 refacet 路径、Python。
+- 不删除旧的 `PZBCollectStableIDs`（保留作回退，只是主 import 按钮不再调用它）。
+- ZScript 只用 ZBrush 2022 已有命令；`SubToolGetID` 带 index 取 ID，不得引入 `SubToolSelect`。
+
+### 单元测试（native/zbrush_bridge_dll cargo test）
+- `scene_subtool_ids_translate_to_stable_ids`：给定 metadata 映射与一组 scene subtool id，断言得到正确的 matched_stable_ids 与 has_zbrush=true。
+- `scene_subtool_ids_absent_falls_back`：无新字段时沿用旧字段 3/4。
+- `scene_subtool_ids_none_matched_sets_has_zbrush_false`：scene id 都不在 metadata → has_zbrush=false。
+
+### 验收
+- `cargo test` 全绿。
+- 实测：Import From Plasticity 时**不再逐个切换 active SubTool**（无闪屏）；bridge.log 出现 `scene subtool ids count=.. matched_stable_ids=..`；增量结果与优化 4 一致（改一个 → changed=1）。
+- 若仍闪：确认 `[SubToolGetID,index]` 是否隐式选中；如是，回退 import 按钮改回调用 `PZBCollectStableIDs`（DLL 侧 scene_subtool_ids=None 分支已兼容）。
+
+### 回退
+DLL 对「无 scene_subtool_ids 字段」完全兼容旧行为；只需把 import 按钮的 ZScript 调用改回 `PZBCollectStableIDs` 并不追加新字段，即恢复原状。

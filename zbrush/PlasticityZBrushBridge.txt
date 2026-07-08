@@ -275,6 +275,23 @@ Try disabling Auto Refacet or loosen Refacet settings.
     ]
 ,pzbStableIDsText,pzbHasPlasticityResult]
 
+[RoutineDef,PZBCollectSceneSubToolIDs,
+    [VarSet,pzbSceneSubToolIDs,""]
+    [If,[IGet,"Transform:Edit"] == 1,
+        [VarSet,pzbSceneCount,[SubToolGetCount]]
+        [Loop,pzbSceneCount,
+            [VarSet,pzbSceneID,[SubToolGetID,pzbSceneIndex]]
+            [If,pzbSceneID > 0,
+                [If,[StrLength,pzbSceneSubToolIDs] > 0,
+                    [VarSet,pzbSceneSubToolIDs,[StrMerge,pzbSceneSubToolIDs,",",pzbSceneID]]
+                ,
+                    [VarSet,pzbSceneSubToolIDs,pzbSceneID]
+                ]
+            ]
+        ,pzbSceneIndex]
+    ]
+,pzbSceneSubToolIDs]
+
 [RoutineDef,PZBCollectActiveStableID,
     [VarSet,pzbActiveStableID,0]
     [If,[IGet,"Transform:Edit"] == 1,
@@ -609,9 +626,10 @@ Try disabling Auto Refacet or loosen Refacet settings.
         [VarSet,importOriginalID,[SubToolGetID]]
         [VarSet,importOriginalFolder,[SubToolGetFolderName]]
     ]
-    [VarSet,hasPlasticitySubTools,0]
+    [VarSet,hasPlasticitySubTools,1]
     [VarSet,zbrushStableIDs,""]
-    [RoutineCall,PZBCollectStableIDs,zbrushStableIDs,hasPlasticitySubTools]
+    [VarSet,pzbSceneSubToolIDs,""]
+    [RoutineCall,PZBCollectSceneSubToolIDs,pzbSceneSubToolIDs]
     [VarSet,PZBRefacetCleanupRequest(0),0]
     [VarSave,PZBRefacetCleanupRequest,pzbRefacetCleanupFile]
     [RoutineCall,PZBLoadRefacetState]
@@ -621,10 +639,10 @@ Try disabling Auto Refacet or loosen Refacet settings.
         [VarSet,pzbRefacetSubToolID,0]
         [VarSet,pzbRefacetArgs,""]
         [RoutineCall,PZBBuildRefacetArgs,pzbRefacetIDs,pzbRefacetArgs]
-        [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",hasPlasticitySubTools]]
+        [VarSet,pzbRefacetArgs,[StrMerge,pzbRefacetArgs,"|",hasPlasticitySubTools,"|",pzbSceneSubToolIDs]]
         [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity_auto_refacet",pzbRefacetArgs,0]]
     ,
-        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs],0]]
+        [VarSet,importResult,[FileExecute,rustDllPath,"pzb_import_from_plasticity",[StrMerge,bridgeDir,"|",server,"|",quality,"|",hasPlasticitySubTools,"|",zbrushStableIDs,"|",pzbSceneSubToolIDs],0]]
     ]
     [VarSet,importAfterCall,[ZBrushInfo,2]]
     [VarSet,importDelta,[Val,importAfterCall - importStart]]

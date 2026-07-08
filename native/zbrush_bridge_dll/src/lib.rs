@@ -151,6 +151,7 @@ struct ImportFromPlasticityRequest {
     quality: String,
     has_zbrush_plasticity_subtools: bool,
     zbrush_stable_ids: Option<HashSet<u32>>,
+    scene_subtool_ids: Option<Vec<u64>>,
     options: RefacetOptions,
     auto_refacet: bool,
 }
@@ -256,7 +257,7 @@ pub extern "C" fn pzb_import_from_plasticity(
     match std::panic::catch_unwind(|| import_from_plasticity(optional_text_input, start)) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
-            let (bridge_dir, _, _, _, _) = parse_import_input(optional_text_input);
+            let (bridge_dir, _, _, _, _, _) = parse_import_input(optional_text_input);
             let error_text = error.to_string();
             let _ = write_import_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
@@ -336,7 +337,7 @@ pub extern "C" fn pzb_refacet_from_plasticity(
     match std::panic::catch_unwind(|| refacet_from_plasticity(optional_text_input, start)) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
-            let (bridge_dir, _, _, _, _) = parse_refacet_input(optional_text_input);
+            let (bridge_dir, _, _, _, _, _) = parse_refacet_input(optional_text_input);
             let error_text = error.to_string();
             let _ = write_refacet_failure_result(&bridge_dir, &error_text, start);
             let _ = append_log(
@@ -714,7 +715,7 @@ fn refacet_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (bridge_dir, server, target_ids, options, active_subtool_id) =
+    let (bridge_dir, server, target_ids, options, active_subtool_id, _) =
         parse_refacet_input(optional_text_input);
     fs::create_dir_all(bridge_dir.join("results"))?;
     if target_ids.is_empty() {
@@ -756,8 +757,14 @@ fn import_from_plasticity(
     optional_text_input: *const c_char,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (bridge_dir, server, quality, has_zbrush_plasticity_subtools, zbrush_stable_ids) =
-        parse_import_input(optional_text_input);
+    let (
+        bridge_dir,
+        server,
+        quality,
+        has_zbrush_plasticity_subtools,
+        zbrush_stable_ids,
+        scene_subtool_ids,
+    ) = parse_import_input(optional_text_input);
     let options = quality_refacet_options(&quality);
     import_from_plasticity_with_options(
         ImportFromPlasticityRequest {
@@ -766,6 +773,7 @@ fn import_from_plasticity(
             quality,
             has_zbrush_plasticity_subtools,
             zbrush_stable_ids,
+            scene_subtool_ids,
             options,
             auto_refacet: false,
         },
@@ -788,8 +796,9 @@ fn import_from_plasticity_with_options(
         bridge_dir,
         server,
         quality,
-        has_zbrush_plasticity_subtools,
-        zbrush_stable_ids,
+        mut has_zbrush_plasticity_subtools,
+        mut zbrush_stable_ids,
+        scene_subtool_ids,
         options,
         auto_refacet,
     } = request;
@@ -817,6 +826,21 @@ fn import_from_plasticity_with_options(
 
     let metadata_path = bridge_dir.join("bridge_metadata.json");
     let previous_metadata = load_metadata(&metadata_path)?;
+    if let Some(scene_subtool_ids) = &scene_subtool_ids {
+        let (scene_has_zbrush, matched_stable_ids) =
+            translate_scene_subtool_ids_for_import(&previous_metadata, scene_subtool_ids);
+        has_zbrush_plasticity_subtools = scene_has_zbrush;
+        zbrush_stable_ids = Some(matched_stable_ids.clone());
+        append_log(
+            &bridge_dir,
+            &format!(
+                "import scene subtool ids count={} matched_stable_ids={} has_zbrush={}",
+                scene_subtool_ids.len(),
+                format_stable_ids_for_log(&matched_stable_ids),
+                has_zbrush_plasticity_subtools
+            ),
+        )?;
+    }
     let filename = results[0].filename.clone();
     let plasticity_file_changed = has_zbrush_plasticity_subtools
         && is_different_plasticity_file(&previous_metadata.plasticity_filename, &filename);
@@ -2040,6 +2064,36 @@ fn should_force_full_refresh(
         && previous_signature.trim() != current_signature.trim()
 }
 
+fn scene_subtool_ids_to_stable_ids(
+    import_objects: &[ImportedObjectMetadata],
+    scene_subtool_ids: &[u64],
+) -> HashSet<u32> {
+    let stable_id_by_subtool_id: HashMap<u64, u32> = import_objects
+        .iter()
+        .filter(|item| item.zbrush_subtool_id > 0)
+        .map(|item| (item.zbrush_subtool_id, item.stable_id))
+        .collect();
+    scene_subtool_ids
+        .iter()
+        .filter_map(|subtool_id| stable_id_by_subtool_id.get(subtool_id).copied())
+        .collect()
+}
+
+fn translate_scene_subtool_ids_for_import(
+    previous_metadata: &BridgeMetadata,
+    scene_subtool_ids: &[u64],
+) -> (bool, HashSet<u32>) {
+    let matched_stable_ids =
+        scene_subtool_ids_to_stable_ids(&previous_metadata.import_objects, scene_subtool_ids);
+    (!matched_stable_ids.is_empty(), matched_stable_ids)
+}
+
+fn format_stable_ids_for_log(stable_ids: &HashSet<u32>) -> String {
+    let mut sorted = stable_ids.iter().copied().collect::<Vec<u32>>();
+    sorted.sort_unstable();
+    format!("{:?}", sorted)
+}
+
 fn build_import_incremental_plan(
     previous: &[ImportedObjectMetadata],
     current: &[ImportMeshResult],
@@ -2449,7 +2503,16 @@ fn sizes_from_face_facets(
     Ok(sizes)
 }
 
-fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Option<HashSet<u32>>) {
+fn parse_import_input(
+    ptr: *const c_char,
+) -> (
+    PathBuf,
+    String,
+    String,
+    bool,
+    Option<HashSet<u32>>,
+    Option<Vec<u64>>,
+) {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
     let bridge_dir = parts
@@ -2474,25 +2537,22 @@ fn parse_import_input(ptr: *const c_char) -> (PathBuf, String, String, bool, Opt
         .get(3)
         .map(|value| value.trim() == "1")
         .unwrap_or(true);
-    let zbrush_stable_ids = parts.get(4).map(|value| {
-        value
-            .split(',')
-            .filter_map(|id| id.trim().parse::<u32>().ok())
-            .collect::<HashSet<u32>>()
-    });
+    let zbrush_stable_ids = parse_u32_set_part(&parts, 4);
+    let scene_subtool_ids = parse_u64_list_part(&parts, 5);
     (
         bridge_dir,
         server,
         quality,
         has_zbrush_plasticity_subtools,
         zbrush_stable_ids,
+        scene_subtool_ids,
     )
 }
 
 fn parse_import_auto_refacet_input(ptr: *const c_char) -> ImportFromPlasticityRequest {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
-    let (bridge_dir, server, stable_ids, options, _) = parse_refacet_input(ptr);
+    let (bridge_dir, server, stable_ids, options, _, scene_subtool_ids) = parse_refacet_input(ptr);
     let zbrush_stable_ids = if stable_ids.is_empty() {
         None
     } else {
@@ -2505,6 +2565,7 @@ fn parse_import_auto_refacet_input(ptr: *const c_char) -> ImportFromPlasticityRe
         quality: "auto_refacet".to_owned(),
         has_zbrush_plasticity_subtools: parse_bool_part(&parts, 16, true),
         zbrush_stable_ids,
+        scene_subtool_ids,
         options,
         auto_refacet: true,
     }
@@ -2542,7 +2603,16 @@ fn parse_reimport_active_input(ptr: *const c_char) -> (PathBuf, String, String, 
     (bridge_dir, server, quality, stable_id, zbrush_subtool_id)
 }
 
-fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, RefacetOptions, u64) {
+fn parse_refacet_input(
+    ptr: *const c_char,
+) -> (
+    PathBuf,
+    String,
+    Vec<u32>,
+    RefacetOptions,
+    u64,
+    Option<Vec<u64>>,
+) {
     let raw = read_c_string(ptr).unwrap_or_default();
     let parts: Vec<&str> = raw.split('|').collect();
     let bridge_dir = parts
@@ -2581,7 +2651,34 @@ fn parse_refacet_input(ptr: *const c_char) -> (PathBuf, String, Vec<u32>, Reface
     options.curve_chord_max = parse_f32_part(&parts, 13, options.curve_chord_max);
     options.shape = parse_u32_part(&parts, 14, options.shape);
     let active_subtool_id = parse_u64_part(&parts, 15, 0);
-    (bridge_dir, server, stable_ids, options, active_subtool_id)
+    let scene_subtool_ids = parse_u64_list_part(&parts, 17);
+    (
+        bridge_dir,
+        server,
+        stable_ids,
+        options,
+        active_subtool_id,
+        scene_subtool_ids,
+    )
+}
+
+fn parse_u32_set_part(parts: &[&str], index: usize) -> Option<HashSet<u32>> {
+    parts.get(index).map(|value| {
+        value
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok())
+            .collect::<HashSet<u32>>()
+    })
+}
+
+fn parse_u64_list_part(parts: &[&str], index: usize) -> Option<Vec<u64>> {
+    parts.get(index).map(|value| {
+        value
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u64>().ok())
+            .filter(|id| *id > 0)
+            .collect::<Vec<u64>>()
+    })
 }
 
 fn parse_f32_part(parts: &[&str], index: usize, default: f32) -> f32 {
@@ -2939,12 +3036,14 @@ mod tests {
         build_import_incremental_plan, clear_refacet_state, import_failure_kind,
         import_failure_user_message, is_different_plasticity_file, is_plasticity_connection_error,
         is_websocket_size_limit_error, last_failure_message_text, owned_goz_file_stem,
-        parse_refacet_input, plasticity_websocket_config, refacet_failure_user_message,
-        sanitize_zbrush_subtool_name, should_delete_refacet_active_subtool,
-        should_force_full_refresh, write_force_replace_import_subtool_actions,
+        parse_import_input, parse_refacet_input, plasticity_websocket_config,
+        refacet_failure_user_message, sanitize_zbrush_subtool_name,
+        should_delete_refacet_active_subtool, should_force_full_refresh,
+        translate_scene_subtool_ids_for_import, write_force_replace_import_subtool_actions,
         write_import_object_list, write_import_subtool_actions,
-        write_incremental_import_subtool_actions, ImportMeshResult, ImportedObjectMetadata,
-        MeshData, RefacetOptions, PLASTICITY_WS_MAX_FRAME_SIZE, PLASTICITY_WS_MAX_MESSAGE_SIZE,
+        write_incremental_import_subtool_actions, BridgeMetadata, ImportMeshResult,
+        ImportedObjectMetadata, MeshData, RefacetOptions, PLASTICITY_WS_MAX_FRAME_SIZE,
+        PLASTICITY_WS_MAX_MESSAGE_SIZE,
     };
 
     #[test]
@@ -3049,7 +3148,7 @@ mod tests {
         )
         .unwrap();
 
-        let (bridge_dir, server, ids, options, active_subtool_id) =
+        let (bridge_dir, server, ids, options, active_subtool_id, scene_subtool_ids) =
             parse_refacet_input(raw.as_ptr());
 
         assert_eq!(bridge_dir, std::path::PathBuf::from("C:/Bridge"));
@@ -3068,6 +3167,7 @@ mod tests {
         assert_eq!(options.curve_chord_max, 0.8);
         assert_eq!(options.shape, 20502);
         assert_eq!(active_subtool_id, 0);
+        assert_eq!(scene_subtool_ids, None);
     }
 
     #[test]
@@ -3077,10 +3177,12 @@ mod tests {
         )
         .unwrap();
 
-        let (_, _, ids, _, active_subtool_id) = parse_refacet_input(raw.as_ptr());
+        let (_, _, ids, _, active_subtool_id, scene_subtool_ids) =
+            parse_refacet_input(raw.as_ptr());
 
         assert_eq!(ids, vec![56]);
         assert_eq!(active_subtool_id, 5_668_244_210);
+        assert_eq!(scene_subtool_ids, None);
     }
 
     #[test]
@@ -3336,6 +3438,58 @@ mod tests {
 "
         );
         let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+
+    #[test]
+    fn scene_subtool_ids_translate_to_stable_ids() {
+        let metadata = BridgeMetadata {
+            import_objects: vec![
+                imported_metadata_with_subtool_id(10, 1, 5_668_244_210),
+                imported_metadata_with_subtool_id(20, 1, 5_668_244_211),
+                imported_metadata_with_subtool_id(30, 1, 0),
+            ],
+            ..BridgeMetadata::default()
+        };
+
+        let (has_zbrush, matched_stable_ids) = translate_scene_subtool_ids_for_import(
+            &metadata,
+            &[5_668_244_211, 9_999, 5_668_244_210, 5_668_244_211],
+        );
+
+        assert!(has_zbrush);
+        assert_eq!(
+            matched_stable_ids,
+            std::collections::HashSet::from([10, 20])
+        );
+    }
+
+    #[test]
+    fn scene_subtool_ids_absent_falls_back() {
+        let raw = std::ffi::CString::new("C:/Bridge|localhost:8980|normal|0|10,20").unwrap();
+
+        let (_, _, _, has_zbrush, zbrush_stable_ids, scene_subtool_ids) =
+            parse_import_input(raw.as_ptr());
+
+        assert!(!has_zbrush);
+        assert_eq!(
+            zbrush_stable_ids,
+            Some(std::collections::HashSet::from([10, 20]))
+        );
+        assert_eq!(scene_subtool_ids, None);
+    }
+
+    #[test]
+    fn scene_subtool_ids_none_matched_sets_has_zbrush_false() {
+        let metadata = BridgeMetadata {
+            import_objects: vec![imported_metadata_with_subtool_id(10, 1, 5_668_244_210)],
+            ..BridgeMetadata::default()
+        };
+
+        let (has_zbrush, matched_stable_ids) =
+            translate_scene_subtool_ids_for_import(&metadata, &[8_888, 9_999]);
+
+        assert!(!has_zbrush);
+        assert!(matched_stable_ids.is_empty());
     }
 
     #[test]
