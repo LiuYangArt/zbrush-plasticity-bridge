@@ -39,6 +39,55 @@ C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64
 
 ## Notes
 
-Plasticity must be running before using the import/export buttons. In Plasticity, go to **Preferences → Server**, enable the **WebSocket Server**, and keep the default port set to **8980**.
+Plasticity must be running before using the import/export buttons. In Plasticity, go to **Preferences -> Server**, enable the **WebSocket Server**, and keep the default port set to **8980**.
 
 This is a one-shot bridge, not a live-link system.
+
+---
+
+# 中文说明
+
+**Plasticity ZBrush Bridge** 是一个用于 **Plasticity** 和 **ZBrush** 之间传输 mesh 的一次性桥接插件。
+
+它适合快速把模型在两个软件之间来回发送，不做实时同步，也不是 live-link 系统。
+
+## 功能
+
+- **Import From Plasticity**：把 Plasticity 中可见的 mesh 导入 ZBrush。
+- **Send To Plasticity**：把当前 ZBrush mesh 发送回 Plasticity。
+- **Open Log**：打开日志，方便排查连接或导入导出问题。
+- 面向手动、稳定的一次性模型传输流程。
+
+## 兼容性
+
+- **ZBrush 2022**
+- **ZBrush 2026**
+- 仅支持 Windows
+
+## 安装
+
+1. 下载 ZIP 文件。
+2. 关闭 ZBrush。
+3. 解压 ZIP。
+4. 把解压后的内容复制到 ZBrush 插件目录：
+
+```text
+ZBrush\ZStartup\ZPlugs64
+```
+
+例如：
+
+```text
+C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64
+```
+
+5. 重启 ZBrush。
+6. 打开 **ZPlugin** 菜单，找到 **Plasticity ZBrush Bridge**。
+
+## 使用说明
+
+使用导入/导出按钮前，Plasticity 必须已经启动。
+
+在 Plasticity 中进入 **Preferences -> Server**，启用 **WebSocket Server**，端口保持默认 **8980**。
+
+本插件只做一次性传输，不做实时同步。
