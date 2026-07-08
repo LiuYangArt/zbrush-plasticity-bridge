@@ -820,6 +820,10 @@ Try disabling Auto Refacet or loosen Refacet settings.
     [ShellExecute,openLogCmd]
 ,,1]
 [PD]
+[PenMove,0,6]
+
+[IButton,"ZPlugin:Plasticity Bridge:v1.0.0  by LiuYang","Plasticity ZBrush Bridge version.",[VarSet,noop,0],1,1,,,.16]
+[PD]
 
 [RoutineCall,PZBLoadRefacetState]
 [RoutineCall,PZBApplyRefacetStateToUI]
