@@ -46,6 +46,7 @@ const FACET_SHAPE_CUT: u32 = 20501;
 const DEFAULT_PUT_OPTIONS: u64 = 1 | (1 << 9);
 const OWNED_OBJECT_PREFIX: &str = "PZB_";
 const APP_NAME: &str = "PlasticityZBrushBridge";
+const IMPORT_SCALE_LEVELS: [f32; 4] = [0.1, 1.0, 10.0, 100.0];
 
 const GOZ_HEADER: &[u8] = b"GoZb 1.0 ZBrush GoZ Binary";
 const GOZ_HEADER_PADDING: &[u8] = b"......";
@@ -89,6 +90,12 @@ struct ImportedObjectMetadata {
     import_order: usize,
     #[serde(default)]
     zbrush_subtool_id: u64,
+    #[serde(default = "default_import_scale")]
+    import_scale: f32,
+}
+
+fn default_import_scale() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +161,7 @@ struct ImportFromPlasticityRequest {
     scene_subtool_ids: Option<Vec<u64>>,
     options: RefacetOptions,
     auto_refacet: bool,
+    import_scale: f32,
 }
 #[derive(Debug, Default, Serialize)]
 struct ImportIncrementalPlan {
@@ -249,12 +257,14 @@ pub extern "C" fn pzb_send_to_plasticity(
 #[no_mangle]
 pub extern "C" fn pzb_import_from_plasticity(
     optional_text_input: *const c_char,
-    _optional_number_input: c_double,
+    optional_number_input: c_double,
     _input_memory_block: *mut c_char,
     _output_memory_block: *mut c_char,
 ) -> c_float {
     let start = Instant::now();
-    match std::panic::catch_unwind(|| import_from_plasticity(optional_text_input, start)) {
+    match std::panic::catch_unwind(|| {
+        import_from_plasticity(optional_text_input, optional_number_input, start)
+    }) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _, _) = parse_import_input(optional_text_input);
@@ -273,13 +283,13 @@ pub extern "C" fn pzb_import_from_plasticity(
 #[no_mangle]
 pub extern "C" fn pzb_import_from_plasticity_auto_refacet(
     optional_text_input: *const c_char,
-    _optional_number_input: c_double,
+    optional_number_input: c_double,
     _input_memory_block: *mut c_char,
     _output_memory_block: *mut c_char,
 ) -> c_float {
     let start = Instant::now();
     match std::panic::catch_unwind(|| {
-        import_from_plasticity_auto_refacet(optional_text_input, start)
+        import_from_plasticity_auto_refacet(optional_text_input, optional_number_input, start)
     }) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
@@ -302,12 +312,14 @@ pub extern "C" fn pzb_import_from_plasticity_auto_refacet(
 #[no_mangle]
 pub extern "C" fn pzb_reimport_active_from_plasticity(
     optional_text_input: *const c_char,
-    _optional_number_input: c_double,
+    optional_number_input: c_double,
     _input_memory_block: *mut c_char,
     _output_memory_block: *mut c_char,
 ) -> c_float {
     let start = Instant::now();
-    match std::panic::catch_unwind(|| reimport_active_from_plasticity(optional_text_input, start)) {
+    match std::panic::catch_unwind(|| {
+        reimport_active_from_plasticity(optional_text_input, optional_number_input, start)
+    }) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _) = parse_reimport_active_input(optional_text_input);
@@ -329,12 +341,14 @@ pub extern "C" fn pzb_reimport_active_from_plasticity(
 #[no_mangle]
 pub extern "C" fn pzb_refacet_from_plasticity(
     optional_text_input: *const c_char,
-    _optional_number_input: c_double,
+    optional_number_input: c_double,
     _input_memory_block: *mut c_char,
     _output_memory_block: *mut c_char,
 ) -> c_float {
     let start = Instant::now();
-    match std::panic::catch_unwind(|| refacet_from_plasticity(optional_text_input, start)) {
+    match std::panic::catch_unwind(|| {
+        refacet_from_plasticity(optional_text_input, optional_number_input, start)
+    }) {
         Ok(Ok(count)) => count as c_float,
         Ok(Err(error)) => {
             let (bridge_dir, _, _, _, _, _) = parse_refacet_input(optional_text_input);
@@ -666,8 +680,10 @@ fn send_to_plasticity(
 
 fn reimport_active_from_plasticity(
     optional_text_input: *const c_char,
+    optional_number_input: c_double,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
+    let import_scale = parse_import_scale(optional_number_input)?;
     let (bridge_dir, server, quality, stable_id, zbrush_subtool_id) =
         parse_reimport_active_input(optional_text_input);
     if stable_id == 0 || zbrush_subtool_id == 0 {
@@ -681,9 +697,10 @@ fn reimport_active_from_plasticity(
     append_log(
         &bridge_dir,
         &format!(
-            "reimport_active_from_plasticity start server={} quality={} stable_id={} zbrush_subtool_id={} bridge_dir={}",
+            "reimport_active_from_plasticity start server={} quality={} scale={} stable_id={} zbrush_subtool_id={} bridge_dir={}",
             server,
             quality,
+            import_scale,
             stable_id,
             zbrush_subtool_id,
             bridge_dir.display()
@@ -707,14 +724,17 @@ fn reimport_active_from_plasticity(
         stable_id,
         zbrush_subtool_id,
         results,
+        import_scale,
         start,
     )
 }
 
 fn refacet_from_plasticity(
     optional_text_input: *const c_char,
+    optional_number_input: c_double,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
+    let import_scale = parse_import_scale(optional_number_input)?;
     let (bridge_dir, server, target_ids, options, active_subtool_id, _) =
         parse_refacet_input(optional_text_input);
     fs::create_dir_all(bridge_dir.join("results"))?;
@@ -724,8 +744,9 @@ fn refacet_from_plasticity(
     append_log(
         &bridge_dir,
         &format!(
-            "refacet_from_plasticity start server={} ids={:?} active_subtool_id={} bridge_dir={} max_sides={} tolerance={} angle={}",
+            "refacet_from_plasticity start server={} scale={} ids={:?} active_subtool_id={} bridge_dir={} max_sides={} tolerance={} angle={}",
             server,
+            import_scale,
             target_ids,
             active_subtool_id,
             bridge_dir.display(),
@@ -749,14 +770,17 @@ fn refacet_from_plasticity(
         &target_ids,
         results,
         active_subtool_id,
+        import_scale,
         start,
     )
 }
 
 fn import_from_plasticity(
     optional_text_input: *const c_char,
+    optional_number_input: c_double,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
+    let import_scale = parse_import_scale(optional_number_input)?;
     let (
         bridge_dir,
         server,
@@ -776,6 +800,7 @@ fn import_from_plasticity(
             scene_subtool_ids,
             options,
             auto_refacet: false,
+            import_scale,
         },
         start,
     )
@@ -783,9 +808,12 @@ fn import_from_plasticity(
 
 fn import_from_plasticity_auto_refacet(
     optional_text_input: *const c_char,
+    optional_number_input: c_double,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    import_from_plasticity_with_options(parse_import_auto_refacet_input(optional_text_input), start)
+    let mut request = parse_import_auto_refacet_input(optional_text_input);
+    request.import_scale = parse_import_scale(optional_number_input)?;
+    import_from_plasticity_with_options(request, start)
 }
 
 fn import_from_plasticity_with_options(
@@ -801,16 +829,18 @@ fn import_from_plasticity_with_options(
         scene_subtool_ids,
         options,
         auto_refacet,
+        import_scale,
     } = request;
 
     fs::create_dir_all(bridge_dir.join("results"))?;
     append_log(
         &bridge_dir,
         &format!(
-            "import_from_plasticity start server={} quality={} auto_refacet={} bridge_dir={} max_sides={} tolerance={} angle={}",
+            "import_from_plasticity start server={} quality={} auto_refacet={} scale={} bridge_dir={} max_sides={} tolerance={} angle={}",
             server,
             quality,
             auto_refacet,
+            import_scale,
             bridge_dir.display(),
             options.max_sides,
             options.surface_plane_tolerance,
@@ -882,7 +912,8 @@ fn import_from_plasticity_with_options(
             ),
         )?;
     }
-    let mut incremental_plan = build_import_incremental_plan(previous_import_objects, &results);
+    let mut incremental_plan =
+        build_import_incremental_plan(previous_import_objects, &results, import_scale);
     let previous_refacet_signature = previous_metadata.last_refacet_signature.trim();
     // Old metadata can have imported objects but no signature; refresh once to establish a baseline.
     let missing_refacet_signature_baseline = has_zbrush_plasticity_subtools
@@ -1023,7 +1054,7 @@ fn import_from_plasticity_with_options(
 
     for (index, mut item) in results.into_iter().enumerate() {
         let should_import = import_ids.contains(&item.stable_id);
-        plasticity_to_zbrush(&mut item.mesh);
+        plasticity_to_zbrush(&mut item.mesh, import_scale);
         let original_name = item.mesh.name.clone();
         let display_name = owned_goz_file_stem(
             item.stable_id,
@@ -1087,6 +1118,7 @@ fn import_from_plasticity_with_options(
                 .get(&item.stable_id)
                 .map(|previous| previous.zbrush_subtool_id)
                 .unwrap_or(0),
+            import_scale,
         });
     }
 
@@ -1115,11 +1147,12 @@ fn import_from_plasticity_with_options(
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let json = format!(
-        "{{\n  \"ok\": true,\n  \"operation\": \"{}\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"auto_refacet\": {},\n  \"refacet_options\": {},\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"incremental_plan_path\": \"{}\",\n  \"incremental_plan\": {{\n    \"added\": {},\n    \"changed\": {},\n    \"unchanged\": {},\n    \"deleted\": {},\n    \"import_count\": {}\n  }},\n  \"objects\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"ok\": true,\n  \"operation\": \"{}\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"scale\": {},\n  \"auto_refacet\": {},\n  \"refacet_options\": {},\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"incremental_plan_path\": \"{}\",\n  \"incremental_plan\": {{\n    \"added\": {},\n    \"changed\": {},\n    \"unchanged\": {},\n    \"deleted\": {},\n    \"import_count\": {}\n  }},\n  \"objects\": [\n{}\n  ]\n}}\n",
         if auto_refacet { "import_from_plasticity_auto_refacet" } else { "import_from_plasticity_native" },
         elapsed_ms,
         escape_json(&server),
         escape_json(&quality),
+        import_scale,
         if auto_refacet { "true" } else { "false" },
         refacet_options_json(&options),
         escape_json(&filename),
@@ -1141,7 +1174,8 @@ fn import_from_plasticity_with_options(
     append_log(
         &bridge_dir,
         &format!(
-            "import_from_plasticity ok import_count={} total_count={} object_list={} elapsed_ms={:.3}",
+            "import_from_plasticity ok scale={} import_count={} total_count={} object_list={} elapsed_ms={:.3}",
+            import_scale,
             incremental_plan.import_count(),
             metadata.import_objects.len(),
             paths.object_list_path.display(),
@@ -1691,14 +1725,14 @@ fn zbrush_obj_export_to_plasticity(mesh: &mut MeshData) {
         point[2] = y;
     }
 }
-fn plasticity_to_zbrush(mesh: &mut MeshData) {
+fn plasticity_to_zbrush(mesh: &mut MeshData, import_scale: f32) {
     for point in mesh.positions.chunks_exact_mut(3) {
         let x = point[0];
         let y = point[1];
         let z = point[2];
-        point[0] = x;
-        point[1] = -z;
-        point[2] = y;
+        point[0] = x * import_scale;
+        point[1] = -z * import_scale;
+        point[2] = y * import_scale;
     }
 }
 
@@ -1709,6 +1743,7 @@ fn write_active_reimport_artifacts(
     stable_id: u32,
     zbrush_subtool_id: u64,
     results: Vec<ImportMeshResult>,
+    import_scale: f32,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let metadata_path = bridge_dir.join("bridge_metadata.json");
@@ -1739,7 +1774,7 @@ fn write_active_reimport_artifacts(
     let mut last_goz = String::new();
 
     for (index, mut item) in results.into_iter().enumerate() {
-        plasticity_to_zbrush(&mut item.mesh);
+        plasticity_to_zbrush(&mut item.mesh, import_scale);
         let original_name = item.mesh.name.clone();
         let display_name = owned_goz_file_stem(
             item.stable_id,
@@ -1781,6 +1816,7 @@ fn write_active_reimport_artifacts(
                 .map(|previous| previous.import_order)
                 .unwrap_or(index),
             zbrush_subtool_id,
+            import_scale,
         });
         append_log(
             bridge_dir,
@@ -1822,25 +1858,11 @@ fn write_active_reimport_artifacts(
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let json = format!(
-        "{{
-  \"ok\": true,
-  \"operation\": \"reimport_active_from_plasticity_native\",
-  \"elapsed_ms\": {:.3},
-  \"server\": \"{}\",
-  \"quality\": \"{}\",
-  \"filename\": \"{}\",
-  \"object_list_path\": \"{}\",
-  \"stable_id\": {},
-  \"zbrush_subtool_id\": {},
-  \"import_count\": 1,
-  \"objects\": [
-{}
-  ]
-}}
-",
+        "{{\n  \"ok\": true,\n  \"operation\": \"reimport_active_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"quality\": \"{}\",\n  \"scale\": {},\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"stable_id\": {},\n  \"zbrush_subtool_id\": {},\n  \"import_count\": 1,\n  \"objects\": [\n{}\n  ]\n}}\n",
         elapsed_ms,
         escape_json(server),
         escape_json(quality),
+        import_scale,
         escape_json(&filename),
         escape_json(&paths.object_list_path.to_string_lossy()),
         stable_id,
@@ -1856,7 +1878,8 @@ fn write_active_reimport_artifacts(
     append_log(
         bridge_dir,
         &format!(
-            "reimport_active_from_plasticity ok stable_id={} zbrush_subtool_id={} object_list={} elapsed_ms={:.3}",
+            "reimport_active_from_plasticity ok scale={} stable_id={} zbrush_subtool_id={} object_list={} elapsed_ms={:.3}",
+            import_scale,
             stable_id,
             zbrush_subtool_id,
             paths.object_list_path.display(),
@@ -1872,6 +1895,7 @@ fn write_refacet_import_artifacts(
     target_ids: &[u32],
     results: Vec<ImportMeshResult>,
     active_subtool_id: u64,
+    import_scale: f32,
     start: Instant,
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let metadata_path = bridge_dir.join("bridge_metadata.json");
@@ -1903,7 +1927,7 @@ fn write_refacet_import_artifacts(
     let mut last_goz = String::new();
 
     for (index, mut item) in results.into_iter().enumerate() {
-        plasticity_to_zbrush(&mut item.mesh);
+        plasticity_to_zbrush(&mut item.mesh, import_scale);
         let original_name = item.mesh.name.clone();
         let display_name = owned_goz_file_stem(
             item.stable_id,
@@ -1949,6 +1973,7 @@ fn write_refacet_import_artifacts(
                 .get(&item.stable_id)
                 .map(|previous| previous.zbrush_subtool_id)
                 .unwrap_or(0),
+            import_scale,
         });
         append_log(
             bridge_dir,
@@ -2007,9 +2032,10 @@ fn write_refacet_import_artifacts(
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let json = format!(
-        "{{\n  \"ok\": true,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"target_ids\": {:?},\n  \"import_count\": {},\n  \"objects\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"ok\": true,\n  \"operation\": \"refacet_from_plasticity_native\",\n  \"elapsed_ms\": {:.3},\n  \"server\": \"{}\",\n  \"scale\": {},\n  \"filename\": \"{}\",\n  \"object_list_path\": \"{}\",\n  \"target_ids\": {:?},\n  \"import_count\": {},\n  \"objects\": [\n{}\n  ]\n}}\n",
         elapsed_ms,
         escape_json(server),
+        import_scale,
         escape_json(&filename),
         escape_json(&paths.object_list_path.to_string_lossy()),
         imported_target_ids,
@@ -2025,7 +2051,8 @@ fn write_refacet_import_artifacts(
     append_log(
         bridge_dir,
         &format!(
-            "refacet_from_plasticity ok import_count={} object_list={} elapsed_ms={:.3}",
+            "refacet_from_plasticity ok scale={} import_count={} object_list={} elapsed_ms={:.3}",
+            import_scale,
             import_count,
             paths.object_list_path.display(),
             elapsed_ms
@@ -2094,9 +2121,13 @@ fn format_stable_ids_for_log(stable_ids: &HashSet<u32>) -> String {
     format!("{:?}", sorted)
 }
 
+fn same_import_scale(left: f32, right: f32) -> bool {
+    (left - right).abs() <= f32::EPSILON * left.abs().max(right.abs()).max(1.0) * 4.0
+}
 fn build_import_incremental_plan(
     previous: &[ImportedObjectMetadata],
     current: &[ImportMeshResult],
+    import_scale: f32,
 ) -> ImportIncrementalPlan {
     let previous_by_id: HashMap<u32, &ImportedObjectMetadata> =
         previous.iter().map(|item| (item.stable_id, item)).collect();
@@ -2105,7 +2136,10 @@ fn build_import_incremental_plan(
 
     for item in current {
         match previous_by_id.get(&item.stable_id) {
-            Some(previous_item) if previous_item.version_id == item.version_id => {
+            Some(previous_item)
+                if previous_item.version_id == item.version_id
+                    && same_import_scale(previous_item.import_scale, import_scale) =>
+            {
                 plan.unchanged.push(item.stable_id);
             }
             Some(_) => plan.changed.push(item.stable_id),
@@ -2503,6 +2537,26 @@ fn sizes_from_face_facets(
     Ok(sizes)
 }
 
+fn parse_import_scale(optional_number_input: c_double) -> Result<f32, Box<dyn std::error::Error>> {
+    let scale = optional_number_input as f32;
+    if !scale.is_finite() {
+        return Err(format!("Import scale must be finite; got {}", optional_number_input).into());
+    }
+    if optional_number_input == 0.0 {
+        return Ok(1.0);
+    }
+    IMPORT_SCALE_LEVELS
+        .iter()
+        .copied()
+        .find(|allowed| (scale - allowed).abs() <= f32::EPSILON * allowed.abs().max(1.0) * 4.0)
+        .ok_or_else(|| {
+            format!(
+                "Import scale must be one of 0.1, 1, 10, or 100; got {}",
+                optional_number_input
+            )
+            .into()
+        })
+}
 fn parse_import_input(
     ptr: *const c_char,
 ) -> (
@@ -2568,6 +2622,7 @@ fn parse_import_auto_refacet_input(ptr: *const c_char) -> ImportFromPlasticityRe
         scene_subtool_ids,
         options,
         auto_refacet: true,
+        import_scale: 1.0,
     }
 }
 
@@ -3036,8 +3091,8 @@ mod tests {
         build_import_incremental_plan, clear_refacet_state, import_failure_kind,
         import_failure_user_message, is_different_plasticity_file, is_plasticity_connection_error,
         is_websocket_size_limit_error, last_failure_message_text, owned_goz_file_stem,
-        parse_import_input, parse_refacet_input, plasticity_websocket_config,
-        refacet_failure_user_message, sanitize_zbrush_subtool_name,
+        parse_import_input, parse_import_scale, parse_refacet_input, plasticity_to_zbrush,
+        plasticity_websocket_config, refacet_failure_user_message, sanitize_zbrush_subtool_name,
         should_delete_refacet_active_subtool, should_force_full_refresh,
         translate_scene_subtool_ids_for_import, write_force_replace_import_subtool_actions,
         write_import_object_list, write_import_subtool_actions,
@@ -3046,6 +3101,30 @@ mod tests {
         PLASTICITY_WS_MAX_MESSAGE_SIZE,
     };
 
+    #[test]
+    fn import_scale_accepts_levels_and_zero_compatibility() {
+        assert_eq!(parse_import_scale(0.0).unwrap(), 1.0);
+        assert_eq!(parse_import_scale(0.1).unwrap(), 0.1);
+        assert_eq!(parse_import_scale(1.0).unwrap(), 1.0);
+        assert_eq!(parse_import_scale(10.0).unwrap(), 10.0);
+        assert_eq!(parse_import_scale(100.0).unwrap(), 100.0);
+        assert!(parse_import_scale(2.0).is_err());
+        assert!(parse_import_scale(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn plasticity_to_zbrush_applies_import_scale_about_world_origin() {
+        let mut mesh = MeshData {
+            name: "Mesh".to_owned(),
+            positions: vec![1.0, 2.0, 3.0, -4.0, 5.0, -6.0],
+            indices: Vec::new(),
+            sizes: Vec::new(),
+        };
+
+        plasticity_to_zbrush(&mut mesh, 10.0);
+
+        assert_eq!(mesh.positions, vec![10.0, -30.0, 20.0, -40.0, 60.0, 50.0]);
+    }
     #[test]
     fn zbrush_display_name_replaces_dot_suffixes() {
         assert_eq!(sanitize_zbrush_subtool_name("Extruded.002"), "Extruded_002");
@@ -3219,6 +3298,27 @@ mod tests {
     }
 
     #[test]
+    fn incremental_plan_marks_matching_version_changed_when_import_scale_changes() {
+        let previous = vec![imported_metadata(10, 3)];
+        let current = vec![import_result(10, 3)];
+
+        let plan = build_import_incremental_plan(&previous, &current, 10.0);
+
+        assert_eq!(plan.changed, vec![10]);
+        assert!(plan.unchanged.is_empty());
+        assert_eq!(plan.import_count(), 1);
+    }
+
+    #[test]
+    fn old_metadata_defaults_import_scale_to_one() {
+        let parsed: ImportedObjectMetadata = serde_json::from_str(
+            r#"{"stable_id":10,"version_id":3,"name":"PZB_10_Mesh","goz_path":""}"#,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.import_scale, 1.0);
+    }
+    #[test]
     fn incremental_plan_groups_added_changed_unchanged_and_deleted() {
         let previous = vec![
             imported_metadata(10, 3),
@@ -3231,7 +3331,7 @@ mod tests {
             import_result(40, 1),
         ];
 
-        let plan = build_import_incremental_plan(&previous, &current);
+        let plan = build_import_incremental_plan(&previous, &current, 1.0);
 
         assert_eq!(plan.unchanged, vec![10]);
         assert_eq!(plan.changed, vec![20]);
@@ -3575,6 +3675,7 @@ mod tests {
             goz_path: String::new(),
             import_order: 0,
             zbrush_subtool_id: 0,
+            import_scale: 1.0,
         }
     }
     fn imported_metadata_with_subtool_id(
