@@ -83,6 +83,7 @@ class ZPluginInstallTests(unittest.TestCase):
             self.assertIn("import_scale.zvr", plugin_text)
             self.assertIn("PZBSaveImportScale", plugin_text)
             self.assertIn("PZBLoadImportScale", plugin_text)
+            self.assertIn("v1.2.0  by LiuYang", plugin_text)
             self.assertIn('pzb_import_from_plasticity",[StrMerge,bridgeDir', plugin_text)
             self.assertIn("pzbSceneSubToolIDs],pzbImportScale", plugin_text)
             self.assertIn('pzb_import_from_plasticity_auto_refacet",pzbRefacetArgs,pzbImportScale', plugin_text)

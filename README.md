@@ -1,7 +1,6 @@
 # Plasticity ZBrush Bridge
 
 https://www.artstation.com/marketplace/p/XoBgl/plasticity-zbrush-bridge-plugin
-https://liuyangart.gumroad.com/l/plasticity-zbrush-bridge
 
 ---
 

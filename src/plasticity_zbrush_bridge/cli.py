@@ -400,7 +400,7 @@ def _launch_zbrush(zbrush_exe: Path, script: Path) -> None:
 
 
 def _write_gob_variables(project_dir: Path) -> None:
-    values = [".GoZ", ".bmp", "_diff", "_norm", "_disp", "PlasticityZBrushBridge 0.1", goz_path_text(project_dir, trailing_slash=True)]
+    values = [".GoZ", ".bmp", "_diff", "_norm", "_disp", "PlasticityZBrushBridge 1.2.0", goz_path_text(project_dir, trailing_slash=True)]
     payload = bytearray(struct.pack("<4B", 0xE9, 0x03, 0x00, 0x00))
     payload.extend(struct.pack("<B", len(values)))
     payload.extend(struct.pack("<2B", 0x00, 0x00))

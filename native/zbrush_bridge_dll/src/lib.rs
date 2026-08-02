@@ -2989,7 +2989,7 @@ fn write_gob_variables(project_dir: &Path) -> Result<(), Box<dyn std::error::Err
         "_diff".to_owned(),
         "_norm".to_owned(),
         "_disp".to_owned(),
-        "PlasticityZBrushBridge 0.1".to_owned(),
+        "PlasticityZBrushBridge 1.2.0".to_owned(),
         path_to_goz_text(project_dir, true),
     ];
     let mut payload = vec![0xE9, 0x03, 0x00, 0x00, values.len() as u8, 0x00, 0x00];
