@@ -2,6 +2,7 @@
 name = "zbrush_bridge_dll"
 version = "1.2.0"
 edition = "2021"
+license-file = "../../LICENSE"
 
 [lib]
 name = "PlasticityZBrushBridge"

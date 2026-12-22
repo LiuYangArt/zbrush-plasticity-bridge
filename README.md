@@ -1,5 +1,7 @@
 # Plasticity ZBrush Bridge
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 https://www.artstation.com/marketplace/p/XoBgl/plasticity-zbrush-bridge-plugin
 
 ---
@@ -46,6 +48,10 @@ C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64
 Plasticity must be running before using the import/export buttons. In Plasticity, go to **Preferences -> Server**, enable the **WebSocket Server**, and keep the default port set to **8980**.
 
 This is a one-shot bridge, not a live-link system.
+
+## License
+
+This project is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)** (`LicenseRef-MITNC-1.0`). See [`LICENSE`](LICENSE) for full terms.
 
 ---
 
@@ -95,3 +101,7 @@ C:\Program Files\Pixologic\ZBrush 2022\ZStartup\ZPlugs64
 在 Plasticity 中进入 **Preferences -> Server**，启用 **WebSocket Server**，端口保持默认 **8980**。
 
 本插件只做一次性传输，不做实时同步。
+
+## 许可证
+
+本项目采用 **MIT + NO CLAUDE License（`MITNC-1.0`）**（SPDX：`LicenseRef-MITNC-1.0`），完整条款见 [`LICENSE`](LICENSE)。
